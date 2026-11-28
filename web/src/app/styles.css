@@ -431,7 +431,7 @@ input, textarea { font: inherit; color: inherit; }
   width: 52px; height: 44px; border-radius: 14px; display: grid; place-items: center; color: var(--text-secondary);
   background: var(--surface-glass-strong); border: 1px solid var(--border-subtle);
 }
-.ctrl:hover { color: var(--text-primary); }
+@media (hover: hover) { .ctrl:hover { color: var(--text-primary); } }
 .ctrl.on { color: var(--accent-cyan); }
 .ctrl.off { color: var(--danger); }
 .ctrl.share-on { color: var(--status-online); }
@@ -1049,7 +1049,7 @@ input, textarea { font: inherit; color: inherit; }
   transition: background .15s, color .15s;
 }
 .ctrl svg { width: 30px; height: 30px; }
-.ctrl:hover { background: #ffffff14; color: #eaf6ff; }
+@media (hover: hover) { .ctrl:hover { background: #ffffff14; color: #eaf6ff; } }
 .ctrl.on { color: var(--accent-cyan); }
 .ctrl.off { color: #ff5c7a; }
 .ctrl.leave { position: relative; width: 80px; height: 48px; border-radius: 999px; color: #fff; background: #ff5c7a; }
@@ -1058,7 +1058,7 @@ input, textarea { font: inherit; color: inherit; }
   background: linear-gradient(135deg, #ffffff8c, #ffffff00 50%, #ffffff40);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
 }
-.ctrl.leave:hover { background: #ff7590; color: #fff; }
+@media (hover: hover) { .ctrl.leave:hover { background: #ff7590; color: #fff; } }
 .join-card .big.pulse { animation: vpulse 1.2s ease-in-out infinite; }
 @keyframes vpulse { 50% { box-shadow: 0 0 0 10px #00e5ff1f; } }
 [data-theme="light"] .controls { background: #ffffffcc; border-color: var(--panel-stroke); box-shadow: 0 8px 24px #1a335024; }
@@ -1399,7 +1399,7 @@ input, textarea { font: inherit; color: inherit; }
 .ctrl.leave:hover::before { opacity: .14; }
 .btn-danger:hover:not(:disabled)::before, .btn-secondary:hover:not(:disabled)::before, .mc-btn:not(.primary):hover::before { opacity: .06; }
 
-.ctrl.leave:hover { background: #ff5c7a; box-shadow: 0 6px 18px -6px #ff5c7acc; }
+@media (hover: hover) { .ctrl.leave:hover { background: #ff5c7a; box-shadow: 0 6px 18px -6px #ff5c7acc; } }
 .btn-primary:active:not(:disabled)::before, .mc-btn:active::before, .send-btn:active:not(:disabled)::before,
 .btn-danger:active:not(:disabled)::before, .btn-secondary:active:not(:disabled)::before, .ctrl.leave:active::before {
   background: #000; opacity: .12;
@@ -1538,12 +1538,12 @@ input, textarea { font: inherit; color: inherit; }
 [data-theme='light'] .controls { background: #ffffffe6; border-color: var(--el-edge); box-shadow: 0 8px 24px -8px #1a335047; }
 
 .ctrl { transition: background-color .2s ease, color .2s ease, box-shadow .2s ease; }
-.ctrl:not(.leave):hover { background: #ffffff14; color: #eaf6ff; }
-.ctrl.on:hover { color: var(--accent-cyan); }
-.ctrl.off:hover { color: var(--danger); }
-.ctrl.share-on:hover { color: var(--status-online); }
+@media (hover: hover) { .ctrl:not(.leave):hover { background: #ffffff14; color: #eaf6ff; } }
+@media (hover: hover) { .ctrl.on:hover { color: var(--accent-cyan); } }
+@media (hover: hover) { .ctrl.off:hover { color: var(--danger); } }
+@media (hover: hover) { .ctrl.share-on:hover { color: var(--status-online); } }
 [data-theme='light'] .ctrl:not(.leave) { color: var(--text-secondary); }
-[data-theme='light'] .ctrl:not(.leave):hover { background: #0a1a2e0f; color: var(--text-primary); }
+@media (hover: hover) { [data-theme='light'] .ctrl:not(.leave):hover { background: #0a1a2e0f; color: var(--text-primary); } }
 [data-theme='light'] .ctrl.on, [data-theme='light'] .ctrl.on:hover { color: var(--accent-cyan); }
 [data-theme='light'] .ctrl.off, [data-theme='light'] .ctrl.off:hover { color: var(--danger); }
 [data-theme='light'] .ctrl.share-on, [data-theme='light'] .ctrl.share-on:hover { color: var(--status-online); }
@@ -2633,19 +2633,27 @@ svg.flip path { stroke-width: 2.3; }
 */
 :root { --hl: var(--accent-cyan); --hl-mine: var(--accent-cyan); --hl-fill: color-mix(in srgb, var(--accent-cyan) 24%, transparent); }
 [data-theme='light'] { --hl: #1e6bff; --hl-mine: #0a1a2e; --hl-fill: #1e6bff2e; }
+/* The ring stands for 1.5 s, then fades on the ease-out curve into the bubble's usual edge. */
+@property --hl-k { syntax: '<percentage>'; inherits: true; initial-value: 100%; }
+.msg.flash { animation: hl-fade .6s cubic-bezier(.2, .8, .2, 1) 1.5s forwards; }
+@keyframes hl-fade { from { --hl-k: 100%; } to { --hl-k: 0%; } }
+.msg.flash .bubble {
+  --hl-now: color-mix(in srgb, var(--hl) var(--hl-k), var(--tail-edge, transparent));
+  --hl-mine-now: color-mix(in srgb, var(--hl-mine) var(--hl-k), var(--tail-edge, transparent));
+}
 .msg.flash .bubble, .msg.flash .bubble::after { transition: none; }
 html .msg.flash .bubble {
-  background: linear-gradient(var(--bubble-other), var(--bubble-other)) padding-box, linear-gradient(var(--hl), var(--hl)) border-box;
-  --tail-edge-bg: linear-gradient(var(--hl), var(--hl));
+  background: linear-gradient(var(--bubble-other), var(--bubble-other)) padding-box, linear-gradient(var(--hl-now), var(--hl-now)) border-box;
+  --tail-edge-bg: linear-gradient(var(--hl-now), var(--hl-now));
 }
 html[data-theme='light'] .chat-scroll .msg:not(.mine).flash .bubble {
-  background: var(--bubble-l-bg) padding-box, linear-gradient(var(--hl), var(--hl)) border-box;
+  background: var(--bubble-l-bg) padding-box, linear-gradient(var(--hl-now), var(--hl-now)) border-box;
   --tail-fill: var(--bubble-l-low);
-  --tail-edge-bg: linear-gradient(var(--hl), var(--hl));
+  --tail-edge-bg: linear-gradient(var(--hl-now), var(--hl-now));
 }
 html .chat-scroll .msg.mine.flash .bubble, html[data-theme] .chat-scroll .msg.mine.flash .bubble {
-  background: linear-gradient(90deg, var(--bubble-mine-start), var(--bubble-mine-end)) padding-box, linear-gradient(var(--hl-mine), var(--hl-mine)) border-box;
-  --tail-edge-bg: linear-gradient(var(--hl-mine), var(--hl-mine));
+  background: linear-gradient(90deg, var(--bubble-mine-start), var(--bubble-mine-end)) padding-box, linear-gradient(var(--hl-mine-now), var(--hl-mine-now)) border-box;
+  --tail-edge-bg: linear-gradient(var(--hl-mine-now), var(--hl-mine-now));
 }
 /*
   A 2px edge growing 1px outward (the negative margin keeps the content in place). The tail's edge (::before) is its
@@ -2848,7 +2856,7 @@ body.m-chat-open[data-theme='light'] .backdrop .bd-ring.m { opacity: .7; }
   width: 54px; height: 54px; background: transparent;
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text-primary) 38%, transparent);
 }
-.m-call-btn.big:hover { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text-primary) 60%, transparent); }
+@media (hover: hover) { .m-call-btn.big:hover { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text-primary) 60%, transparent); } }
 .m-call-btn.big.off { color: var(--danger); background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--danger) 70%, transparent); }
 .m-call .ctrl.m-call-leave { width: 62px; height: 44px; flex: none; }
 .m-call .ctrl.m-call-leave svg { width: 22px; height: 22px; }
@@ -5001,10 +5009,12 @@ html[data-theme='light'][data-glass='on'] :is(.ci-pop, .ci-more, .ci-full) { --g
 .lang-opt.on { background: color-mix(in srgb, var(--accent-cyan) 16%, transparent); }
 .lang-opt.on svg { color: var(--accent-cyan); }
 
-/* back button: grows elastically under the finger while the screen already closes */
+/* header buttons and the title pill: grow elastically under the finger, as the back button does */
 /* `scale`, not transform: the header bump animates transform and would cancel the press (see springPress) */
-.m-head .pill-btn { transition: scale .38s cubic-bezier(.34, 1.56, .64, 1); }
-.m-head .pill-btn:active { scale: 1.12; transition-duration: .2s; }
+.m-head :is(.pill-btn, .title-pill.tappable) { transition: scale .38s cubic-bezier(.34, 1.56, .64, 1); }
+.m-head .group .icon-btn { transition: scale .38s cubic-bezier(.34, 1.56, .64, 1), background .15s, color .15s; }
+.m-head :is(.pill-btn, .group .icon-btn):active { scale: 1.12; transition-duration: .2s; }
+.m-head .title-pill.tappable:active { scale: 1.04; transition-duration: .2s; }
 
 /* chat menu tabs: the new tab's content slides in from the side it was swiped from */
 .ci-pane.from-r { animation: ci-pane-r .3s cubic-bezier(.32, .72, 0, 1); }
@@ -5438,3 +5448,31 @@ html[data-theme] .ci-action.ci-action:not(#_)::after { inset: 0; }
 [data-theme='light'] [role='menu'] .acct-item[data-hover] { background: #040a140a; }
 [role='menu'] .mm-react[data-hover] { transform: scale(1.25); }
 .chat-scroll[data-wait] > * { visibility: hidden; }
+
+/* Double tap heart: pops at the tap point and floats up */
+.heart-burst {
+  position: fixed; z-index: 400; pointer-events: none; font-size: 44px; line-height: 1; translate: -50% -50%;
+  filter: drop-shadow(0 4px 10px #0000004d); animation: heart-burst .7s cubic-bezier(.2, .8, .2, 1) forwards;
+}
+@keyframes heart-burst {
+  0% { transform: scale(.3); opacity: 0; }
+  25% { transform: scale(1.15); opacity: 1; }
+  45% { transform: scale(1); opacity: 1; }
+  100% { transform: translateY(-46px) scale(.9); opacity: 0; }
+}
+
+/*
+  Call buttons on a touch screen: :hover stuck on the last tapped button. Hover looks only with a mouse; under a finger
+  the same looks come from [data-hover], which slidePick sets while the finger is on the button and clears on release.
+*/
+.ctrl[data-hover] { color: var(--text-primary); }
+.ctrl[data-hover] { background: #ffffff14; color: #eaf6ff; }
+.ctrl.leave[data-hover] { background: #ff7590; color: #fff; }
+.ctrl.leave[data-hover]::before { opacity: .14; }
+.ctrl.leave[data-hover] { background: #ff5c7a; box-shadow: 0 6px 18px -6px #ff5c7acc; }
+.ctrl:not(.leave)[data-hover] { background: #ffffff14; color: #eaf6ff; }
+.ctrl.on[data-hover] { color: var(--accent-cyan); }
+.ctrl.off[data-hover] { color: var(--danger); }
+.ctrl.share-on[data-hover] { color: var(--status-online); }
+[data-theme='light'] .ctrl:not(.leave)[data-hover] { background: #0a1a2e0f; color: var(--text-primary); }
+.m-call-btn.big[data-hover] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text-primary) 60%, transparent); }

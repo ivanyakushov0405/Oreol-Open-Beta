@@ -1,9 +1,11 @@
 import { haptic } from './haptic';
 
 const ITEM = 'button:not(:disabled)';
+/** Menus and rows of buttons (call controls) that are picked by sliding a finger. */
+const ZONE = '[role="menu"], [data-slide-pick]';
 
 /**
- * In a menu, a finger put down on one item and slid to another lights up the item under it,
+ * In a menu or a row of call buttons, a finger put down on one item and slid to another lights up the item under it,
  * and letting go there picks that item. Touch browsers keep :hover and :active on the first item otherwise.
  */
 export function installSlidePick(): () => void {
@@ -26,7 +28,7 @@ export function installSlidePick(): () => void {
   const down = (e: TouchEvent) => {
     reset();
     const target = e.target instanceof Element ? e.target : null;
-    const m = target?.closest<HTMLElement>('[role="menu"]');
+    const m = target?.closest<HTMLElement>(ZONE);
     if (!m || e.touches.length > 1) return;
     menu = m;
     start = target!.closest<HTMLElement>(ITEM);

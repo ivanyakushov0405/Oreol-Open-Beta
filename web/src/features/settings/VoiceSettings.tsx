@@ -192,6 +192,20 @@ export function VoiceDevices() {
   const needLabels = devices.length > 0 && devices.every((d) => !d.label);
   const audioRef = useRef<HTMLAudioElement>(null);
   const gainRef = useRef<GainNode | null>(null);
+  // Phones only let an audio context run when it is started inside the tap: one made after the microphone prompt
+  // stays suspended and the meter stood at zero. It is made on the tap and kept for the whole test.
+  const acRef = useRef<AudioContext | null>(null);
+  const startTest = () => {
+    if (testing) return setTesting(false);
+    try {
+      acRef.current ??= new AudioContext();
+      void acRef.current.resume().catch(() => undefined);
+    } catch {
+      /* the effect makes one */
+    }
+    setTesting(true);
+  };
+  useEffect(() => () => void acRef.current?.close().catch(() => undefined), []);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const getPrefs = () => prefsRef.current;
@@ -207,11 +221,14 @@ export function VoiceDevices() {
   useEffect(() => {
     if (!testing) {
       setLevel(-100);
+      void acRef.current?.close().catch(() => undefined);
+      acRef.current = null;
       return;
     }
     let alive = true;
     let stream: MediaStream | null = null;
-    let ac: AudioContext | null = null;
+    let src: MediaStreamAudioSourceNode | null = null;
+    let gain: GainNode | null = null;
     let raf = 0;
     const el = audioRef.current;
     (async () => {
@@ -233,16 +250,16 @@ export function VoiceDevices() {
         }
         refresh(); // Device labels are only available after permission is granted.
         setErr(null);
-        ac = new AudioContext();
-        // A context created after await may stay suspended, leaving the meter at zero.
-        if (ac.state === 'suspended') await ac.resume().catch(() => undefined);
+        const ac = (acRef.current ??= new AudioContext());
+        if (ac.state !== 'running') await ac.resume().catch(() => undefined);
         const an = ac.createAnalyser();
         an.fftSize = 1024;
-        const gain = ac.createGain();
+        gain = ac.createGain();
         const dest = ac.createMediaStreamDestination();
         gainRef.current = gain;
         gain.gain.value = getPrefs().inputVolume;
-        ac.createMediaStreamSource(stream).connect(gain);
+        src = ac.createMediaStreamSource(stream);
+        src.connect(gain);
         gain.connect(an);
         gain.connect(dest);
         const buf = new Float32Array(1024);
@@ -281,7 +298,8 @@ export function VoiceDevices() {
       alive = false;
       cancelAnimationFrame(raf);
       stream?.getTracks().forEach((t) => t.stop());
-      void ac?.close();
+      src?.disconnect();
+      gain?.disconnect();
       if (el) el.srcObject = null;
     };
   }, [testing, prefs.inputId, prefs.outputId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -355,7 +373,7 @@ export function VoiceDevices() {
               {testing ? t('Говорите: вы слышите себя так, как вас слышат другие') : t('Скажите что-нибудь и послушайте себя в наушниках')}
             </p>
           </div>
-          <button type="button" className={'btn ' + (testing ? 'btn-secondary' : 'btn-primary')} onClick={() => setTesting((t) => !t)}>
+          <button type="button" className={'btn ' + (testing ? 'btn-secondary' : 'btn-primary')} onClick={startTest}>
             <Icon name={testing ? 'mic-off' : 'mic'} size={18} />
             {testing ? t('Остановить') : t('Проверить')}
           </button>

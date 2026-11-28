@@ -59,7 +59,7 @@ export function Head({
       </button>
       <div
         className={'title-pill glass' + bumpCls + (onTitle ? ' tappable' : '')}
-        {...(onTitle && { role: 'button', tabIndex: 0, onClick: onTitle, onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && onTitle() })}
+        {...(onTitle && { role: 'button', tabIndex: 0, onClick: (e: React.MouseEvent<HTMLElement>) => (springPress(e.currentTarget, 0.05), onTitle()), onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && onTitle() })}
       >
         {avatar}
         {(icon || ghost?.icon) && (
@@ -83,7 +83,14 @@ export function Head({
         </div>
       </div>
       {actions && (
-        <div className={'group glass' + (actionsHidden ? ' gone' : bumpCls)} aria-hidden={actionsHidden || undefined}>
+        <div
+          className={'group glass' + (actionsHidden ? ' gone' : bumpCls)}
+          aria-hidden={actionsHidden || undefined}
+          onClickCapture={(e) => {
+            const b = (e.target as Element).closest('button:not(:disabled)');
+            if (b) springPress(b);
+          }}
+        >
           {actions}
         </div>
       )}

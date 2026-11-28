@@ -35,6 +35,8 @@ type Tab = 'servers' | 'chats' | 'you';
 /** Screen slide duration (chat, voice, members, settings); matches the CSS animation. */
 const SLIDE_MS = 220;
 export const SLIDE_IN_MS = 340;
+/** Pause after leaving the voice screen before the call widget comes in. */
+const CALL_AFTER_VOICE_MS = 400;
 
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: 'servers', get label() { return t('Серверы'); }, icon: 'servers' },
@@ -46,6 +48,7 @@ const CHAT_MENU: { icon: IconName; label: string }[] = [
   { icon: 'pin', get label() { return t('Закреплённые'); } },
   { icon: 'bell', get label() { return t('Уведомления'); } },
   { icon: 'copy', get label() { return t('Копировать название'); } },
+  { icon: 'check-double', get label() { return t('Пометить как прочитанное'); } },
 ];
 
 /**
@@ -296,14 +299,17 @@ export function Mobile({ app }: { app: AppState }) {
    * The voice screen we are in is open, so the widget slides up. While that screen slides away the widget stays hidden:
    * first the screen closes, then the widget slides down separately (together they fought and stuttered).
    */
-  // The widget starts sliding when the voice screen is almost gone, not after it stops (that felt late).
-  const [voiceGoing, setVoiceGoing] = useState(false);
+  // Leaving our voice screen (Back or swipe), the screen below comes in first and the widget follows a second later.
+  const [callHold, setCallHold] = useState(false);
   useEffect(() => {
-    if (leaving !== 'voice') return void setVoiceGoing(false);
-    const id = window.setTimeout(() => setVoiceGoing(true), Math.round(SLIDE_MS * 0.55));
+    if (leaving === 'voice' && app.inVoiceHere) setCallHold(true);
+  }, [leaving]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!callHold) return;
+    const id = window.setTimeout(() => setCallHold(false), CALL_AFTER_VOICE_MS);
     return () => window.clearTimeout(id);
-  }, [leaving]);
-  const onOwnVoice = !!open && open.kind === 'voice' && app.inVoiceHere && !voiceGoing;
+  }, [callHold]);
+  const onOwnVoice = (!!open && open.kind === 'voice' && app.inVoiceHere) || (callHold && inCall);
   const [callSize, setCallSize] = useState<{ h: number | null; drag: number | null }>({ h: null, drag: null });
   /**
    * Space taken by the widget at the top: its height when expanded, the strip under the pill when collapsed
@@ -722,6 +728,10 @@ export function Mobile({ app }: { app: AppState }) {
                       else if (it.icon === 'bell') {
                         setMuted(chatCh.room, !chatMuted);
                         app.notify(chatMuted ? t('Уведомления включены') : t('Уведомления выключены, кроме упоминаний'), 'success');
+                      } else if (it.icon === 'check-double') {
+                        const last = chat.messages[chat.messages.length - 1];
+                        if (last) chat.markRead(last.id);
+                        app.notify(t('Чат прочитан'), 'success');
                       } else if (it.label === t('Копировать название')) {
                         void navigator.clipboard?.writeText(`#${chatCh.name}`).then(
                           () => app.notify(t('Название канала скопировано'), 'success'),

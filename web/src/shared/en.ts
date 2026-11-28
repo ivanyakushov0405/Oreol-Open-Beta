@@ -214,6 +214,8 @@ export const EN: Record<string, string> = {
   'Файлы': 'Files',
   'Ссылки': 'Links',
   'Копировать название': 'Copy name',
+  'Пометить как прочитанное': 'Mark as read',
+  'Чат прочитан': 'Chat marked as read',
   'Отметить прочитанным': 'Mark as read',
   'Поиск по чату': 'Search this chat',
   'Ничего не найдено': 'Nothing found',

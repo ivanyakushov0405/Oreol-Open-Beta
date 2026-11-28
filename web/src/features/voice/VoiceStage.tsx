@@ -120,7 +120,7 @@ function Tile({ p, kind, wide, span, avatar = 80, anim }: { p: VoicePeer; kind: 
 export function VoiceControls({ app, full }: { app: AppState; full?: boolean }) {
   const v = app.voice;
   return (
-    <div className="controls">
+    <div className="controls" data-slide-pick>
       {full && (
         <>
           <button className={'ctrl' + (v.micOn ? '' : ' off')} title={v.micOn ? t('Выключить микрофон') : t('Включить микрофон')} onClick={v.toggleMic}>

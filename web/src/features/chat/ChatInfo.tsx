@@ -36,7 +36,7 @@ function when(iso: string | null) {
 
 /** Cursor-paged list. `base` already has its query string; changing it starts over. */
 function usePaged<T>(base: string | null, field: 'items' | 'messages') {
-  const [page, setPage] = useState<Page<T>>({ items: [], next: null, loading: false, error: false });
+  const [page, setPage] = useState<Page<T> & { base: string | null }>({ base, items: [], next: null, loading: false, error: false });
   const state = useRef({ base, next: null as number | null, busy: false, done: false });
   const load = useCallback(
     async (fresh: boolean) => {
@@ -51,7 +51,7 @@ function usePaged<T>(base: string | null, field: 'items' | 'messages') {
         const got = (d[field] as T[]) ?? [];
         s.next = d.next;
         s.done = d.next == null;
-        setPage((p) => ({ items: fresh ? got : [...p.items, ...got], next: d.next, loading: false, error: false }));
+        setPage((p) => ({ base: at, items: fresh ? got : [...p.items, ...got], next: d.next, loading: false, error: false }));
       } catch {
         if (state.current.base === at) setPage((p) => ({ ...p, loading: false, error: true }));
       } finally {
@@ -62,10 +62,13 @@ function usePaged<T>(base: string | null, field: 'items' | 'messages') {
   );
   useEffect(() => {
     state.current = { base, next: null, busy: false, done: false };
-    setPage({ items: [], next: null, loading: !!base, error: false });
+    setPage({ base, items: [], next: null, loading: !!base, error: false });
     void load(true);
   }, [base, load]);
-  return { ...page, more: () => void load(false), retry: () => void load(page.items.length === 0) };
+  // The reset runs after the render with the new base: until then the old list (another tab's kind of items) must not
+  // be shown, links drawn as GIF tiles came out as broken images.
+  const shown = page.base === base ? page : { base, items: [] as T[], next: null, loading: !!base, error: false };
+  return { ...shown, more: () => void load(false), retry: () => void load(shown.items.length === 0) };
 }
 
 /** Calls onMore when the sentinel scrolls into view of root. */

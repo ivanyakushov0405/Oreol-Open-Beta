@@ -265,7 +265,8 @@ export function MemberCard({
         )}
         <Banner name={name} {...(sheet ? grab : {})} />
         {staged ? (
-          <div className="mc-stack">
+          // Own key: the plain card is replaced, not turned into the stack, or its layers start from the card's styles and fade.
+          <div className="mc-stack" key="stack">
             {body}
             {/* Mounted from the start: a layer mounted already open would appear without its transition. */}
             <div className="mc-full">{full}</div>

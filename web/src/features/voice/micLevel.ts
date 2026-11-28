@@ -2,16 +2,21 @@ import { useEffect, type RefObject } from 'react';
 
 /**
  * Own microphone level as the --lvl CSS variable (0..1) and the .speaking class, without React re-renders.
- * Highlight and fill come from one signal so they always agree. The track is taken after the noise gate:
- * what does not reach the call does not fill the icon.
+ * The track is taken after the noise gate: what does not reach the call does not fill the icon.
+ * With `speaking` given, the highlight follows it instead of the level: the call's own speaking state, the same
+ * one that rings our tile, so the button and the tile always light up together.
  */
-export function useMicLevel(ref: RefObject<HTMLElement>, enabled: boolean, getTrack: () => MediaStreamTrack | undefined) {
+export function useMicLevel(ref: RefObject<HTMLElement>, enabled: boolean, getTrack: () => MediaStreamTrack | undefined, speaking?: boolean) {
+  const own = speaking !== undefined;
+  useEffect(() => {
+    ref.current?.classList.toggle('speaking', enabled && !!speaking);
+  }, [ref, enabled, speaking]);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     const reset = () => {
       el.style.setProperty('--lvl', '0');
-      el.classList.remove('speaking');
+      if (!own) el.classList.remove('speaking');
     };
     reset();
     if (!enabled) return;
@@ -56,7 +61,7 @@ export function useMicLevel(ref: RefObject<HTMLElement>, enabled: boolean, getTr
         el.style.setProperty('--lvl', String(q));
       }
       const sp = now < holdUntil;
-      if (sp !== shownSpeaking) {
+      if (!own && sp !== shownSpeaking) {
         shownSpeaking = sp;
         el.classList.toggle('speaking', sp);
       }
@@ -69,5 +74,5 @@ export function useMicLevel(ref: RefObject<HTMLElement>, enabled: boolean, getTr
       void ac?.close();
       reset();
     };
-  }, [ref, enabled, getTrack]);
+  }, [ref, enabled, getTrack, own]);
 }

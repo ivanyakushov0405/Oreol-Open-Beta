@@ -150,6 +150,22 @@ const MessageListView = memo(MessageListImpl, (a, b) => {
   return true;
 });
 
+const HEART = '❤️';
+/** A double tap on these does their own thing. */
+const HEART_SKIP = 'button:not(.msg), a, input, textarea, video, .photos, .msg-files, .msg-reply, .reactions, .msg-ava, .msg-nick, .link-card, [role="button"], [role="link"]';
+
+/** A heart that pops up where the message was tapped and floats away. */
+function heartBurst(x: number, y: number) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const el = document.createElement('span');
+  el.className = 'heart-burst';
+  el.textContent = HEART;
+  el.style.left = x + 'px';
+  el.style.top = y + 'px';
+  el.addEventListener('animationend', () => el.remove());
+  document.body.appendChild(el);
+}
+
 function MessageListImpl({
   messages: all,
   room = '',
@@ -414,6 +430,8 @@ function MessageListImpl({
   };
   const press = useRef<{ t: number; x: number; y: number; hold: number; row: HTMLElement } | null>(null);
   const swipe = useRef<{ id: number; x: number; y: number; row: HTMLElement; m: ChatMessage; on: boolean; dx: number; ticked: boolean } | null>(null);
+  /** Finger down and the last tap, for the double tap that puts a heart on a message. */
+  const tap = useRef<{ down: { t: number; x: number; y: number } | null; last: { id: string; t: number; x: number; y: number } | null }>({ down: null, last: null });
   // Safari hands the gesture to scrolling based on the first finger moves (and sends pointercancel), so the reply swipe
   // failed on slightly diagonal moves. While the finger moves more left than vertical, scrolling does not start.
   useEffect(() => {
@@ -734,7 +752,7 @@ function MessageListImpl({
     row.classList.remove('flash');
     void row.offsetWidth;
     row.classList.add('flash');
-    const id = window.setTimeout(() => row.classList.remove('flash'), 1600);
+    const id = window.setTimeout(() => row.classList.remove('flash'), 2150);
     return () => window.clearTimeout(id);
   }, [focus, firstIdx, endIdx]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -831,7 +849,24 @@ function MessageListImpl({
   const items: ReactNode[] = [];
   let lastDay = '';
   let newPlaced = false;
+  const canHeart = (m: ChatMessage) => !!onReact && !selecting && !m.sys && !m.leaving;
+  const heart = (m: ChatMessage, x: number, y: number) => {
+    const adds = !m.reactions?.some((r) => r.e === HEART && r.users.includes(me));
+    onReact?.(m, HEART);
+    haptic();
+    if (adds) heartBurst(x, y);
+  };
   const pressProps = (m: ChatMessage) => ({
+    onMouseDown: (e: React.MouseEvent) => {
+      // A double click is the heart, not a word selection.
+      if (e.detail > 1 && canHeart(m) && !(e.target as Element).closest(HEART_SKIP)) e.preventDefault();
+    },
+    onDoubleClick: (e: React.MouseEvent) => {
+      if (!canHeart(m) || (e.target as Element).closest(HEART_SKIP)) return;
+      // Touch has its own double tap below; some phones also send dblclick for it.
+      if (matchMedia('(hover: none)').matches) return;
+      heart(m, e.clientX, e.clientY);
+    },
     onContextMenu: (e: React.MouseEvent) => {
       if (!onMenu) return;
       e.preventDefault();
@@ -847,6 +882,7 @@ function MessageListImpl({
       const row = e.currentTarget as HTMLElement;
       const x = e.clientX;
       const y = e.clientY;
+      if (!mouse) tap.current.down = { t: e.timeStamp, x, y };
       if (onReply && !m.sys && !m.leaving && !mouse) swipe.current = { id: e.pointerId, x, y, row, m, on: false, dx: 0, ticked: false };
       if (mouse || !onMenu) return;
       press.current = {
@@ -893,8 +929,25 @@ function MessageListImpl({
         haptic();
       } else if (sw.ticked && -raw < SWIPE_REPLY) sw.ticked = false;
     },
-    onPointerUp: () => (cancelPress(), endSwipe()),
-    onPointerCancel: () => (cancelPress(), endSwipe()),
+    onPointerUp: (e: React.PointerEvent) => {
+      const swiped = !!swipe.current?.on;
+      cancelPress();
+      endSwipe();
+      const tp = tap.current;
+      const down = tp.down;
+      tp.down = null;
+      if (e.pointerType === 'mouse' || !down || swiped || !canHeart(m)) return;
+      // Only a short tap in place counts: a long press opens the menu, a move scrolls.
+      if (e.timeStamp - down.t > 300 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) return void (tp.last = null);
+      if ((e.target as Element).closest(HEART_SKIP)) return void (tp.last = null);
+      const id = String(m.id);
+      const last = tp.last;
+      if (last && last.id === id && e.timeStamp - last.t < 320 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 30) {
+        tp.last = null;
+        heart(m, e.clientX, e.clientY);
+      } else tp.last = { id, t: e.timeStamp, x: e.clientX, y: e.clientY };
+    },
+    onPointerCancel: () => (cancelPress(), endSwipe(), (tap.current.down = null)),
   });
   // Messages one person sends in a row form a group: the name only on the first, avatar and tail only on the
   // last. A new day, the "new" line or a long pause starts a new group.

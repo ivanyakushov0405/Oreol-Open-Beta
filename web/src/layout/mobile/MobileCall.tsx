@@ -30,7 +30,7 @@ export function MobileCall({
 }) {
   const v = app.voice;
   const micBtn = useRef<HTMLButtonElement>(null);
-  useMicLevel(micBtn, liveMic && v.micOn && v.state === 'connected', v.micTrack);
+  useMicLevel(micBtn, liveMic && v.micOn && v.state === 'connected', v.micTrack, !!v.peers.find((p) => p.isLocal)?.speaking);
   const elapsed = useElapsed(v.startedAt);
   const box = useRef<HTMLDivElement>(null);
   const [h, setH] = useState<number | null>(null);
@@ -90,7 +90,7 @@ export function MobileCall({
               <Icon name="expand" size={20} />
             </button>
           </div>
-          <div className="m-call-ctrls">
+          <div className="m-call-ctrls" data-slide-pick>
             <button className={'m-call-btn' + (v.cameraOn ? ' on' : '')} title={v.cameraOn ? t('Выключить камеру') : t('Включить камеру')} onClick={v.toggleCamera}>
               <Icon name={v.cameraOn ? 'video' : 'video-off'} size={22} />
             </button>
