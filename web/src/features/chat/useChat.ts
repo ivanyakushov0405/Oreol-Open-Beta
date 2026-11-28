@@ -95,6 +95,8 @@ export function useChat(room: string | null, user: string) {
     const cached = chatCache.get(room);
     setStateRoom(room);
     setMessages(cached?.messages ?? []);
+    // Read by the history handler before the next render: the previous room's list must not count as "older" here.
+    msgsRef.current = cached?.messages ?? [];
     setPinned(cached?.pinned ?? []);
     setReads(cached?.reads ?? {});
     setSentRead(0);
@@ -121,7 +123,9 @@ export function useChat(room: string | null, user: string) {
         if (away()) ws.send(JSON.stringify({ type: 'hidden', on: true }));
       };
       ws.onmessage = (e) => {
-        if (wsRef.current === ws) window.clearTimeout(probe);
+        // A socket already replaced (another room or a reconnect) must not touch the state.
+        if (wsRef.current !== ws) return;
+        window.clearTimeout(probe);
         const ev = JSON.parse(e.data) as ServerEvent;
         if (ev.type === 'history') {
           // On reconnect keep the older messages already loaded.

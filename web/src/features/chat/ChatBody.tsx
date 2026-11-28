@@ -4,6 +4,7 @@ import { paths } from '../../app/router';
 import type { AppState } from '../../app/useAppState';
 import { Icon, type IconName } from '../../shared/icons';
 import { haptic } from '../../shared/haptic';
+import { easeOut, scrollEase } from '../../shared/scroll';
 import { Avatar } from '../../shared/ui/Avatar';
 import { firstPhotoUrl, previewText, REACTIONS, type Channel, type ChatMessage } from '../../shared/model';
 import { DisplayName } from '../members/Nick';
@@ -105,19 +106,6 @@ function ReadsList({ reads }: { reads: NonNullable<Reads> }) {
       ))}
     </div>
   );
-}
-
-/** cubic-bezier(.2, .8, .2, 1) as a function of time, for keyframes sampled by hand. */
-function easeOut(t: number) {
-  const b = (u: number, a: number, c: number) => 3 * a * u * (1 - u) ** 2 + 3 * c * u * u * (1 - u) + u ** 3;
-  let lo = 0;
-  let hi = 1;
-  for (let i = 0; i < 24; i++) {
-    const mid = (lo + hi) / 2;
-    if (b(mid, 0.2, 0.2) < t) lo = mid;
-    else hi = mid;
-  }
-  return b((lo + hi) / 2, 0.8, 1);
 }
 
 function MessageMenu({
@@ -622,7 +610,7 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
         const head = root.closest('.m-full')?.querySelector<HTMLElement>(':scope > .m-head');
         const top = head ? Math.max(box.top, head.getBoundingClientRect().bottom) : box.top;
         const r = row.getBoundingClientRect();
-        el.scrollBy({ top: r.top + r.height / 2 - (top + bottom) / 2, behavior: 'smooth' });
+        scrollEase(el, el.scrollTop + r.top + r.height / 2 - (top + bottom) / 2);
       }),
     );
   const toggle = (m: ChatMessage) =>

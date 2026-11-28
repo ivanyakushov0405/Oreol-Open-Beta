@@ -7,6 +7,7 @@ import { Avatar } from '../../shared/ui/Avatar';
 import { Nick } from '../members/Nick';
 import { userMenuProps } from '../members/userMenu';
 import { unreadCount } from './unread';
+import { scrollEase } from '../../shared/scroll';
 import { openProfile } from '../profile/profile';
 import { LinkPreview } from './LinkPreview';
 import { firstLink, LONG_PRESS_MS, mentionsMe, withMentions } from './mentions';
@@ -278,6 +279,13 @@ function MessageListImpl({
   // read by the resize observer, which is set up once
   const roomRef = useRef(room);
   roomRef.current = room;
+  // A new room starts unplaced. An empty room is never placed, so without this coming back from one left the
+  // previous room marked as placed: its spot was not restored and the end was saved over it.
+  const placedFor = useRef(room);
+  if (placedFor.current !== room) {
+    placedFor.current = room;
+    placed.current = centering.current = holding.current = null;
+  }
   /** Puts the saved row of this room back at its offset; false when there is none or it is not rendered. */
   const toSpot = (el: HTMLElement) => {
     const spot = spots.get(roomRef.current);
@@ -458,7 +466,7 @@ function MessageListImpl({
       setRange(Math.max(0, list.length - WINDOW), list.length);
       return;
     }
-    el.scrollTo({ top: rest(el), behavior: 'smooth' });
+    scrollEase(el, rest(el));
   };
 
   /** With unread messages below, the button puts the "New" line (or the first unread message) in the middle of the
@@ -496,7 +504,7 @@ function MessageListImpl({
     // Already in the middle or above it: this tap goes to the end.
     if (target <= el.scrollTop + 4) return false;
     stick.current = false;
-    el.scrollTo({ top: target, behavior: 'smooth' });
+    scrollEase(el, target);
     return true;
   };
 
@@ -722,7 +730,7 @@ function MessageListImpl({
     const el = ref.current!;
     const box = el.getBoundingClientRect();
     const r = row.getBoundingClientRect();
-    el.scrollBy({ top: r.top + r.height / 2 - (box.top + box.height / 2), behavior: 'smooth' });
+    scrollEase(el, el.scrollTop + r.top + r.height / 2 - (box.top + box.height / 2));
     row.classList.remove('flash');
     void row.offsetWidth;
     row.classList.add('flash');
@@ -739,6 +747,64 @@ function MessageListImpl({
     }
     press.current = null;
   };
+  const cancelPressRef = useRef(cancelPress);
+  cancelPressRef.current = cancelPress;
+  // A chat shorter than the screen does not scroll, so the finger got nothing: the list follows it with resistance
+  // and springs back on release, as a scrolling list does at its ends on a phone.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let from: { x: number; y: number } | null = null;
+    let on = false;
+    const reach = () => el.clientHeight * 0.3;
+    const down = (e: TouchEvent) => {
+      from = null;
+      on = false;
+      if (e.touches.length !== 1 || el.scrollHeight - el.clientHeight > 1) return;
+      from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    };
+    const move = (e: TouchEvent) => {
+      if (!from) return;
+      const t = e.touches[0];
+      const dx = t.clientX - from.x;
+      const dy = t.clientY - from.y;
+      if (!on) {
+        if (Math.abs(dy) < 8) return;
+        // A sideways move is a swipe (reply, back): not ours.
+        if (Math.abs(dx) > Math.abs(dy)) return void (from = null);
+        on = true;
+        cancelPressRef.current();
+        el.style.transition = 'none';
+      }
+      if (e.cancelable) e.preventDefault();
+      const d = reach();
+      // The farther it goes, the harder it pulls back (the curve phones use at scroll ends).
+      const off = Math.sign(dy) * (1 - 1 / ((Math.abs(dy) * 0.55) / d + 1)) * d;
+      el.style.transform = `translateY(${off}px)`;
+    };
+    const up = () => {
+      if (!on) return void (from = null);
+      from = null;
+      on = false;
+      el.style.transition = 'transform .5s cubic-bezier(.25, 1.25, .5, 1)';
+      el.style.transform = '';
+      const done = () => {
+        el.style.transition = '';
+        el.removeEventListener('transitionend', done);
+      };
+      el.addEventListener('transitionend', done);
+    };
+    el.addEventListener('touchstart', down, { passive: true });
+    el.addEventListener('touchmove', move, { passive: false });
+    el.addEventListener('touchend', up);
+    el.addEventListener('touchcancel', up);
+    return () => {
+      el.removeEventListener('touchstart', down);
+      el.removeEventListener('touchmove', move);
+      el.removeEventListener('touchend', up);
+      el.removeEventListener('touchcancel', up);
+    };
+  }, []);
   const SWIPE_REPLY = 56;
   const endSwipe = () => {
     const sw = swipe.current;
@@ -1157,5 +1223,5 @@ function glide(el: HTMLElement, mo: { t: number; v: number; touch: boolean; top:
   if (mo.touch || mo.v > -0.4 || performance.now() - mo.t > 80) return;
   const dist = Math.min(-mo.v * 160, el.clientHeight * 0.7);
   mo.v = 0;
-  el.scrollBy({ top: -dist, behavior: 'smooth' });
+  scrollEase(el, el.scrollTop - dist);
 }
