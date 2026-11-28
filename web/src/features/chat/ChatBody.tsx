@@ -7,6 +7,7 @@ import { haptic } from '../../shared/haptic';
 import { Avatar } from '../../shared/ui/Avatar';
 import { firstPhotoUrl, previewText, REACTIONS, type Channel, type ChatMessage } from '../../shared/model';
 import { DisplayName } from '../members/Nick';
+import { openProfile } from '../profile/profile';
 import { useOpenChat } from '../notifications/notifications';
 import { Composer } from './Composer';
 import { MessageList } from './MessageList';
@@ -104,6 +105,19 @@ function ReadsList({ reads }: { reads: NonNullable<Reads> }) {
       ))}
     </div>
   );
+}
+
+/** cubic-bezier(.2, .8, .2, 1) as a function of time, for keyframes sampled by hand. */
+function easeOut(t: number) {
+  const b = (u: number, a: number, c: number) => 3 * a * u * (1 - u) ** 2 + 3 * c * u * u * (1 - u) + u ** 3;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (b(mid, 0.2, 0.2) < t) lo = mid;
+    else hi = mid;
+  }
+  return b((lo + hi) / 2, 0.8, 1);
 }
 
 function MessageMenu({
@@ -307,13 +321,28 @@ function MessageMenu({
     const left = Math.max(8, Math.min(right ? old.right - now.width : old.left, innerWidth - now.width - 8));
     if (Math.abs(left - now.left) > 0.5) setPos((p) => ({ ...p, left }));
     if (Math.abs(old.height - now.height) < 1 && Math.abs(old.width - now.width) < 1) return;
-    el.animate(
-      [
-        { height: `${old.height}px`, width: `${old.width}px` },
-        { height: `${now.height}px`, width: `${now.width}px` },
-      ],
-      { duration: 240, easing: 'cubic-bezier(.2, .8, .2, 1)' },
+    // The window takes its new size at once and is scaled from the old box; the page inside is scaled back so the
+    // text keeps its shape. Animating width and height relaid the menu and redrew the blur under it every frame.
+    const sx = old.width / now.width;
+    const sy = old.height / now.height;
+    const dx = old.left - left;
+    const dy = old.top - now.top;
+    const outer: Keyframe[] = [];
+    const inner: Keyframe[] = [];
+    for (let i = 0; i <= 16; i++) {
+      const p = easeOut(i / 16);
+      const x = sx + (1 - sx) * p;
+      const y = sy + (1 - sy) * p;
+      outer.push({ offset: i / 16, translate: `${dx * (1 - p)}px ${dy * (1 - p)}px`, scale: `${x} ${y}` });
+      inner.push({ offset: i / 16, scale: `${1 / x} ${1 / y}` });
+    }
+    const origin = el.style.transformOrigin;
+    el.style.transformOrigin = '0 0';
+    el.animate(outer, { duration: 240 }).finished.then(
+      () => (el.style.transformOrigin = origin),
+      () => (el.style.transformOrigin = origin),
     );
+    el.querySelector<HTMLElement>(':scope > .mm-page')?.animate(inner, { duration: 240 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page]);
   const main = items.filter((it) => !it.tail);
@@ -406,14 +435,6 @@ function MessageMenu({
           </div>
         ) : page === 'delete' && del ? (
           <div className="mm-page mm-page-reads anim" key="delete">
-            <button type="button" className="msg-menu-item mm-back" onClick={() => go('main')}>
-              <Icon name="back" size={18} />
-              <span>{t('Удалить сообщение?')}</span>
-            </button>
-            <div className="msg-menu-sep" />
-            <p className="mm-del-text">
-              {del.mine ? t('Можно убрать только у себя или удалить у всех участников чата.') : t('Чужое сообщение можно убрать только у себя, у остальных оно останется.')}
-            </p>
             {del.mine && (
               <button type="button" className="msg-menu-item danger" onClick={() => (onClose(), del.run('all'))}>
                 <Icon name="users" size={18} />
@@ -423,11 +444,6 @@ function MessageMenu({
             <button type="button" className="msg-menu-item danger" onClick={() => (onClose(), del.run('me'))}>
               <Icon name="user" size={18} />
               <span>{t('Удалить у меня')}</span>
-            </button>
-            <div className="msg-menu-sep" />
-            <button type="button" className="msg-menu-item" onClick={() => go('main')}>
-              <Icon name="close" size={18} />
-              <span>{t('Отмена')}</span>
             </button>
           </div>
         ) : (
@@ -809,7 +825,22 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
       <button type="button" className="pb-body" onClick={openPin} title={t('Перейти к сообщению')}>
         <b>{t('Закреплённое сообщение')}</b>
         <span>
-          {shownPin.fwd ? <>{t('Переслано от ')}<DisplayName name={shownPin.fwd.user} />: </> : null}
+          {shownPin.fwd ? (
+            <>
+              {t('Переслано от ')}
+              <span
+                className="pb-name"
+                role="link"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openProfile(shownPin.fwd!.user, { inChat: true });
+                }}
+              >
+                <DisplayName name={shownPin.fwd.user} />
+              </span>
+              :{' '}
+            </>
+          ) : null}
           {previewText(shownPin)}
         </span>
       </button>
@@ -859,10 +890,16 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
         onJump={jump}
         focus={focus}
         readUpTo={readUpTo}
+        myRead={pinnedView ? undefined : chat.myRead}
         newAfter={pinnedView ? 0 : newAfter}
         ready={pinnedView || chat.synced}
         onView={setViewPin}
         onSeen={pinnedView ? undefined : onSeen}
+        onNewBelow={
+          pinnedView
+            ? undefined
+            : (id) => setMark((m) => (m && m.room === channel.room && (!m.line || m.id < id) ? { ...m, id, line: true } : m))
+        }
       />
       {selected ? (
         <SelectBar>
@@ -928,7 +965,7 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
           row={menu.row}
           lift={menu.lift}
           del={{
-            mine: menu.m.user === me && !menu.m.sys,
+            mine: menu.m.user === me,
             run: (scope) => {
               chat.remove([menu.m.id], scope);
               setSelected(null);

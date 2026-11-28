@@ -1939,7 +1939,8 @@ input, textarea { font: inherit; color: inherit; }
   border: 0; background: none; color: var(--text-primary); font: inherit; font-size: 15px; text-align: left;
 }
 .m-menu-item svg { width: 20px; height: 20px; color: var(--text-secondary); flex: none; }
-.m-menu-item:active, .m-menu-item:hover { background: var(--surface-hover); }
+.m-menu-item:active { background: var(--surface-hover); }
+.m-menu-item:hover { background: var(--surface-hover); }
 .m-menu-backdrop { position: fixed; inset: 0; z-index: 110; background: transparent !important; }
 
 .rail.glass, .sidebar.glass, .members.glass, .main.glass, .side-chat.glass, .m-members-list,
@@ -2576,7 +2577,8 @@ input, textarea { font: inherit; color: inherit; }
   color: var(--text-primary); font: inherit; font-size: 14px; text-align: left; background: none; border: 0;
 }
 .msg-menu-item svg { color: var(--text-secondary); flex: none; }
-.msg-menu-item:hover, .msg-menu-item:focus-visible { background: var(--surface-hover); outline: none; }
+.msg-menu-item:focus-visible { background: var(--surface-hover); outline: none; }
+.msg-menu-item:hover { background: var(--surface-hover); }
 .msg-menu-item.danger, .msg-menu-item.danger svg { color: var(--danger); }
 @media (hover: none) { .msg-menu-item { height: 46px; font-size: 15px; } }
 
@@ -2774,6 +2776,8 @@ html .msg.mine.flash .bubble::after {
 .pb-body > * { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pb-body b { font-size: 13px; font-weight: 600; color: var(--accent-cyan-text); }
 .pb-body span { font-size: 13px; color: var(--text-secondary); }
+.pb-body .pb-name { display: inline; font-weight: 600; color: var(--text-primary); cursor: pointer; }
+@media (hover: hover) { .pb-body .pb-name:hover { text-decoration: underline; } }
 .pin-banner .icon-btn { flex: none; color: var(--accent-cyan); }
 .chat.with-pin .chat-scroll { padding-top: 68px; }
 .m-full .chat.with-pin .chat-scroll { padding-top: calc(76px + 56px); }
@@ -3812,6 +3816,8 @@ html[data-vt] .backdrop .bd-layer.one, html[data-vt] .backdrop .bd-layer.one > s
 .mc-server-ico.sm { width: 28px; height: 28px; font-size: 11px; border-radius: 9px; }
 .msg-nick, .msg-ava, .mention { cursor: pointer; }
 .msg-nick:hover b { text-decoration: underline; }
+.sys-note .sn-nick { cursor: pointer; }
+.sys-note .sn-nick:is(:hover, :active) :is(b, .nick) { text-decoration: underline; }
 .mention:hover { filter: brightness(1.15); }
 @keyframes pm-fade { from { opacity: 0; } }
 @keyframes pm-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
@@ -4359,10 +4365,9 @@ html[data-backdrop='off'] .backdrop *, html:not([data-glows='on']) .backdrop .bd
 
 /*
   Phones: a mask on the scrolling list disabled Safari's GPU scrolling and repainted the whole list each frame.
-  The fade under the pinned banner comes from the header shade instead.
+  The pinned banner sits on top of the messages, so the list needs no fade under it.
 */
 .m-stage .chat.with-pin .chat-scroll, .m-stage .m-full-chat .chat.with-pin .chat-scroll { -webkit-mask-image: none; mask-image: none; }
-.m-full:has(.chat.with-pin) > .m-head::before { height: calc(var(--sat) + 150px); }
 html[data-glass='off'] .m-app { --g3-blur: blur(14px) saturate(160%); }
 
 .m-voice .tile:not(.wide):not(.novideo) { display: grid; }
@@ -4564,7 +4569,7 @@ html[data-theme='light'][data-glass] .tabbar.glass { background: #ffffff70 !impo
 .mm-reads-btn:not(:disabled) svg:first-child { color: var(--accent-cyan-text); }
 .mm-reads-btn:disabled { opacity: .7; cursor: default; }
 .mm-reads-btn .mm-chev { margin-left: auto; }
-.mm-page { display: flex; flex-direction: column; }
+.mm-page { display: flex; flex-direction: column; transform-origin: 0 0; }
 .mm-page.anim { animation: mm-page-back .24s cubic-bezier(.2, .8, .2, 1); }
 .mm-page-reads.anim { animation-name: mm-page-in; }
 @keyframes mm-page-in { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
@@ -4590,7 +4595,6 @@ html[data-theme] :is(.msg-menu, .chat-modal) {
 }
 html[data-theme='light'] :is(.msg-menu, .chat-modal) { border-color: #0a1a2e14; }
 .chat-modal-wrap { backdrop-filter: blur(6px); }
-.mm-del-text { margin: 4px 12px 8px; font-size: 13px; line-height: 1.4; color: var(--text-secondary); max-width: 280px; }
 
 html[data-land] .m-app { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
 html[data-land] .tabbar { height: 54px; max-width: 420px; margin-top: 4px; margin-bottom: calc(6px + env(safe-area-inset-bottom)); }
@@ -4620,7 +4624,6 @@ html[data-land] .m-full .msg { max-width: min(560px, 70%); }
 .msg-menu { width: max-content; max-width: calc(100vw - 16px); overflow-x: hidden; scrollbar-width: none; }
 .msg-menu::-webkit-scrollbar { display: none; }
 .msg-menu-item > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.mm-del-text { white-space: normal; }
 
 @media (max-width: 860px) {
   .signin-hero { width: 100%; max-width: 440px; min-width: 0; }
@@ -4767,6 +4770,7 @@ html[data-vt] .backdrop .bd-layer.m, html[data-vt] .backdrop .bd-layer.m > svg {
 .tile:fullscreen .tile-pill { cursor: default; }
 
 .chat-older { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 8px 0 14px; flex: none; color: var(--text-secondary); }
+.chat-older.chat-wait { margin-top: auto; }
 .skel-msg { display: block; height: 38px; border-radius: 18px; }
 .skel-msg.mine { align-self: flex-end; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -5426,4 +5430,11 @@ html[data-theme] .ci-action.ci-action:not(#_)::after { inset: 0; }
 .phv-img { transform-origin: center; }
 /* the item under a finger still held from the long press that opened the menu */
 .msg-menu [data-hover] { background: var(--surface-hover); }
+/* Slide to pick (slidePick.ts): only the item under the finger is lit, not the one it went down on. */
+[role='menu'][data-slide] :is(.m-menu-item, .msg-menu-item, .acct-item):is(:hover, :active):not([data-hover], .on) { background: none; }
+[role='menu'][data-slide] .mm-react:is(:hover, :active):not([data-hover]) { transform: none; background: none; }
+[role='menu'] :is(.m-menu-item, .msg-menu-item)[data-hover] { background: var(--surface-hover); }
+[role='menu'] .acct-item[data-hover] { background: #ffffff0f; }
+[data-theme='light'] [role='menu'] .acct-item[data-hover] { background: #040a140a; }
+[role='menu'] .mm-react[data-hover] { transform: scale(1.25); }
 .chat-scroll[data-wait] > * { visibility: hidden; }

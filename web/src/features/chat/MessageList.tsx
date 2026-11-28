@@ -6,6 +6,7 @@ import { firstPhotoUrl, handleOf, type Attachment, type ChatMessage } from '../.
 import { Avatar } from '../../shared/ui/Avatar';
 import { Nick } from '../members/Nick';
 import { userMenuProps } from '../members/userMenu';
+import { unreadCount } from './unread';
 import { openProfile } from '../profile/profile';
 import { LinkPreview } from './LinkPreview';
 import { firstLink, LONG_PRESS_MS, mentionsMe, withMentions } from './mentions';
@@ -41,7 +42,11 @@ export interface MessageActions {
   onView?: (pinId: number) => void;
   /** The newest message that has been on screen: the read mark follows it, not the newest loaded one. */
   onSeen?: (id: number) => void;
+  /** Messages from others came in while the feed was not at the end: the "New" line goes after my read mark. */
+  onNewBelow?: (readId: number) => void;
   readUpTo?: number;
+  /** My read mark: messages after it, from others, count on the scroll-down button. */
+  myRead?: number;
   newAfter?: number;
   /** The messages are fresh from the server (not a cache or the previous room): only then the first screen is placed. */
   ready?: boolean;
@@ -61,8 +66,37 @@ const WINDOW = 60;
 const STEP = 40;
 /** Never keep more rows than this in the DOM; rows far from the viewport go back to memory. */
 const MAX_ROWS = 140;
-/** Where each room was left: the row at the top of the viewport and its offset. A room left at the end has none. */
-const spots = new Map<string, { id: string; top: number }>();
+/** Where each room was left: the row at the top of the viewport and its offset. A room left at the end has none.
+ * Kept across reloads: on a computer the tab is reloaded far more often than a chat is reopened. */
+const SPOTS_KEY = 'oreol.spots';
+const spots = new Map<string, { id: string; top: number }>(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem(SPOTS_KEY) || '[]');
+    } catch {
+      return [];
+    }
+  })(),
+);
+function setSpot(room: string, spot: { id: string; top: number } | null) {
+  const had = spots.get(room);
+  if (spot ? had?.id === spot.id && Math.abs(had.top - spot.top) < 1 : !had) return;
+  spots.delete(room);
+  if (spot) spots.set(room, spot);
+  try {
+    localStorage.setItem(SPOTS_KEY, JSON.stringify([...spots].slice(-100)));
+  } catch {
+    /* ignore */
+  }
+}
+/** Opened from a notification: the room starts at the "New" line, not where it was left. */
+export function dropSpot(room: string) {
+  setSpot(room, null);
+}
+/** How far above the top of the input a message has to come to count as read, px. */
+const READ_GAP = 12;
+/** Pages of older history loaded at most to find a saved spot after a reload. */
+const SEEK_PAGES = 8;
 const SKELETON_ROWS = ['58%', '42%', '66%', '36%', '52%', '62%', '40%', '48%'];
 /** A pause longer than this between two messages of one person starts a new group. */
 const GROUP_GAP_MS = 10 * 60 * 1000;
@@ -129,10 +163,12 @@ function MessageListImpl({
   onJump,
   focus,
   readUpTo = 0,
+  myRead,
   newAfter = 0,
   ready = true,
   onView,
   onSeen,
+  onNewBelow,
   lang: shownLang,
   more,
   loadingOlder,
@@ -149,6 +185,17 @@ function MessageListImpl({
     const spot = spots.get(room);
     return spot ? all.findIndex((m) => String(m.id) === spot.id) : -1;
   }, [all, room]);
+  // After a reload the saved row may be older than the first page: older pages load until it is there.
+  const sought = useRef<{ room: string; pages: number }>({ room: '', pages: 0 });
+  if (sought.current.room !== room) sought.current = { room, pages: 0 };
+  const spotId = Number(spots.get(room)?.id) || 0;
+  const seeking =
+    ready && spotId > 0 && spotAt < 0 && !!more && all.length > 0 && Number(all[0].id) > spotId && sought.current.pages < SEEK_PAGES;
+  useEffect(() => {
+    if (!seeking || loadingOlder) return;
+    sought.current.pages++;
+    onOlder?.();
+  }, [seeking, loadingOlder, all.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const [firstIdx, endIdx] = useMemo(() => {
     const n = all.length;
     // Before the window is set, it already covers the saved spot (same as the effect below): the default window showed the end first and jumped.
@@ -182,7 +229,7 @@ function MessageListImpl({
   // Unread messages older than the default window: start the window a little above the first of them.
   const firstNew = newAfter > 0 ? all.findIndex((m) => !m.sys && m.user !== me && Number(m.id) > newAfter) : -1;
   useEffect(() => {
-    if (cur || !all.length || !ready) return;
+    if (cur || !all.length || !ready || seeking) return;
     const atSpot = spotAt >= 0 && spotAt < all.length - WINDOW;
     const from = atSpot
       ? Math.max(0, spotAt - 10)
@@ -192,7 +239,7 @@ function MessageListImpl({
     // around a saved spot only the usual window: more rows made the chat screen open slower; the rest comes on scroll
     const size = atSpot ? WINDOW : MAX_ROWS;
     setWin({ room, floor: idAt(all, from), ceil: from + size < all.length ? idAt(all, from + size - 1) : null });
-  }, [all, cur, room, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [all, cur, room, ready, seeking]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Room whose first screen is placed: with unread messages it opens at the "New" divider, not at the end. */
   const placed = useRef<string | null>(null);
   /** Room whose "New" line is held in the middle until the user scrolls: rows revealed or loaded above it after
@@ -249,7 +296,7 @@ function MessageListImpl({
   };
   // If the fresh history never comes (offline), the cached rows show anyway.
   useEffect(() => {
-    const id = window.setTimeout(() => ref.current?.removeAttribute('data-wait'), 2000);
+    const id = window.setTimeout(() => ref.current?.removeAttribute('data-wait'), 4000);
     return () => window.clearTimeout(id);
   }, [room]);
   /** Remembers where the room is left, a moment after scrolling stops. */
@@ -259,11 +306,11 @@ function MessageListImpl({
     spotTimer.current = window.setTimeout(() => {
       const el = ref.current;
       if (!el || placed.current !== room || holding.current === room) return;
-      if (stick.current) return void spots.delete(room);
+      if (stick.current) return void setSpot(room, null);
       const box = el.getBoundingClientRect();
       for (const row of el.querySelectorAll<HTMLElement>(':scope > [data-mid]')) {
         const r = row.getBoundingClientRect();
-        if (r.bottom > box.top) return void spots.set(room, { id: row.dataset.mid!, top: r.top - box.top });
+        if (r.bottom > box.top) return void setSpot(room, { id: row.dataset.mid!, top: r.top - box.top });
       }
     }, 150);
   };
@@ -390,13 +437,18 @@ function MessageListImpl({
   }, []);
   const [viewer, setViewer] = useState<{ photos: Attachment[]; i: number } | null>(null);
   const [away, setAway] = useState(false);
-  const [unread, setUnread] = useState(0);
+  const [fresh, setUnread] = useState(0);
+  // With a read mark, the button counts every unread message below, also the ones there when the chat was opened.
+  const unreadBelow = useMemo(() => (myRead === undefined ? 0 : unreadCount(all, myRead, me)), [all, myRead, me]);
+  // Shown until the last unread message has crossed the top of the input, also close to the end.
+  const unread = myRead === undefined ? fresh : unreadBelow;
   const [dock, setDock] = useState<HTMLElement | null>(null);
   const lastSeen = useRef<number>(0);
   useEffect(() => setDock(ref.current?.parentElement ?? null), []);
   const toBottom = () => {
     const el = ref.current;
     if (!el) return;
+    if (toFirstUnread(el)) return;
     stick.current = true;
     setUnread(0);
     // More messages below the window: jump straight to the newest instead of scrolling through history.
@@ -407,6 +459,45 @@ function MessageListImpl({
       return;
     }
     el.scrollTo({ top: rest(el), behavior: 'smooth' });
+  };
+
+  /** With unread messages below, the button puts the "New" line (or the first unread message) in the middle of the
+   * feed; only once that is passed it goes to the end. */
+  const toFirstUnread = (el: HTMLElement) => {
+    if (myRead === undefined || !unreadBelow) return false;
+    const { all: list, firstIdx: a, endIdx: b } = winRef.current;
+    const other = (m: ChatMessage) => (!m.sys || m.sys === 'pin') && m.user !== me;
+    // Where the "New" line is (the first message after it), else the first unread message.
+    let i = newAfter > 0 ? list.findIndex((m) => Number(m.id) > newAfter && !m.sys && m.user !== me) : -1;
+    if (i < 0) i = list.findIndex((m) => Number(m.id) > myRead && other(m));
+    if (i < 0) return false;
+    const id = String(list[i].id);
+    // The line goes to the middle of what is visible between the header and the input.
+    const box = el.getBoundingClientRect();
+    const field = el.parentElement?.querySelector<HTMLElement>(':scope > .composer .field');
+    const vTop = box.top + parseFloat(getComputedStyle(el).paddingTop || '0');
+    const vBottom = field ? field.getBoundingClientRect().top : box.bottom;
+    const middle = (vTop + vBottom) / 2 - box.top;
+    // Above the rendered part: it is passed, the button goes to the end.
+    if (i < a) return false;
+    if (i >= b) {
+      // Below it: the window moves there and the anchor puts it in place once rendered.
+      stick.current = false;
+      anchor.current = { id, top: middle };
+      setRange(Math.max(0, i - 10), Math.min(list.length, Math.max(0, i - 10) + WINDOW));
+      return true;
+    }
+    const row = el.querySelector<HTMLElement>(`:scope > [data-mid="${CSS.escape(id)}"]`);
+    if (!row) return false;
+    const prev = row.previousElementSibling;
+    const mark = prev?.classList.contains('new-line') ? (prev as HTMLElement) : row;
+    const r = mark.getBoundingClientRect();
+    const target = Math.min(rest(el), el.scrollTop + r.top + r.height / 2 - box.top - middle);
+    // Already in the middle or above it: this tap goes to the end.
+    if (target <= el.scrollTop + 4) return false;
+    stick.current = false;
+    el.scrollTo({ top: target, behavior: 'smooth' });
+    return true;
   };
 
   // The reading line normally sits right under the pinned banner but moves to the list edges near the ends,
@@ -475,10 +566,10 @@ function MessageListImpl({
       const bottom = box.bottom - parseFloat(cs.paddingBottom || '0');
       // not before the first screen is placed: it may flash at the end and would mark everything read
       if (onSeenRef.current && placed.current === room && box.height > 0) {
-        // The lowest message seen whole, above the composer (one partly under the field is not read yet).
+        // Read once the bottom of a message is a little above the top of the input (not just touching it).
         // A message taller than the space counts once it fills it from the top. Rows render oldest first.
         const field = el.parentElement?.querySelector<HTMLElement>(':scope > .composer .field');
-        const cut = (field ? field.getBoundingClientRect().top : bottom) + 2;
+        const cut = (field ? field.getBoundingClientRect().top : bottom) - READ_GAP;
         const rows = el.querySelectorAll<HTMLElement>(':scope > [data-mid]');
         for (let i = rows.length - 1; i >= 0; i--) {
           const r = rows[i].getBoundingClientRect();
@@ -517,6 +608,11 @@ function MessageListImpl({
 
   // the floating day label holds text: read it again in the new language
   useEffect(() => report(), [shownLang]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The badge counts what came in below in this room only.
+  useLayoutEffect(() => {
+    setUnread(0);
+    lastSeen.current = 0;
+  }, [room]);
   useLayoutEffect(() => {
     const el = ref.current;
     // A deleted message collapses from its real height (see @keyframes msg-out).
@@ -525,6 +621,7 @@ function MessageListImpl({
     if (!stick.current && lastSeen.current && last > lastSeen.current) {
       const fresh = all.filter((m) => Number(m.id) > lastSeen.current && m.user !== me && !m.sys).length;
       if (fresh) setUnread((n) => n + fresh);
+      if (fresh && myRead !== undefined) onNewBelow?.(myRead);
     }
     const prevLast = lastSeen.current;
     const wasStuck = stick.current;
@@ -786,7 +883,16 @@ function MessageListImpl({
         >
           <span className="date-pill sys-note sn-one">
             <Icon name={m.sys === 'pin' ? 'pin-fill' : 'pin-off'} size={16} />
-            <span className="sn-nick">
+            <span
+              className="sn-nick"
+              role="link"
+              {...userMenuProps(m.user)}
+              onClick={(e) => {
+                if (selecting) return;
+                e.stopPropagation();
+                openProfile(m.user, { inChat: true });
+              }}
+            >
               <Nick name={m.user} />
             </span>
             <span className="sn-text">
@@ -978,7 +1084,18 @@ function MessageListImpl({
           {loadingOlder && <span className="sr-only" role="status">{t('Загружаем более старые сообщения')}</span>}
         </div>
       )}
-      {messages.length ? items : <div className="empty-state">{empty}</div>}
+      {messages.length ? (
+        items
+      ) : ready ? (
+        <div className="empty-state">{empty}</div>
+      ) : (
+        // Until the history arrives: a welcome or "connecting" text flashed here before the first messages.
+        <div className="chat-older chat-wait" aria-hidden>
+          {SKELETON_ROWS.map((w, i) => (
+            <span key={i} className={'skel skel-msg' + (i % 3 === 1 ? ' mine' : '')} style={{ width: w }} />
+          ))}
+        </div>
+      )}
       {viewer && <PhotoViewer photos={viewer.photos} start={viewer.i} onClose={() => setViewer(null)} />}
       {dock &&
         createPortal(

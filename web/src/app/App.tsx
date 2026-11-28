@@ -10,6 +10,7 @@ import { Mobile } from '../layout/mobile/Mobile';
 import { api, clearUsers, hasSession, SESSION_EXPIRED, setSession, type Me } from '../shared/api';
 import type { Server } from '../shared/model';
 import { ConnBanner } from '../shared/ui/Toast';
+import { installSlidePick } from '../shared/slidePick';
 import { Backdrop } from './Backdrop';
 import { animateSurfaces, LS_NAME, LS_THEME, lsGet, lsSet, useAppState, useIsMobile, useSystemTheme, type Theme, type ThemePref } from './useAppState';
 import { lang, onLang, t } from '../shared/i18n';
@@ -84,6 +85,7 @@ function AppScreens() {
     const id = window.setTimeout(() => document.documentElement.classList.remove('boot'), 700);
     return () => window.clearTimeout(id);
   }, []);
+  useEffect(installSlidePick, []);
   // A file dropped outside a chat must not make the browser open it in place of the app.
   useEffect(() => {
     const stop = (e: DragEvent) => e.dataTransfer?.types.includes('Files') && e.preventDefault();

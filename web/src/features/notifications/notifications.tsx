@@ -7,6 +7,7 @@ import { displayNameOf } from '../../shared/api';
 import { firstPhotoUrl, handleOf, previewText } from '../../shared/model';
 import { Avatar } from '../../shared/ui/Avatar';
 import { mentionsMe } from '../chat/mentions';
+import { dropSpot } from '../chat/MessageList';
 import { chatUnread } from '../chat/unread';
 import { DisplayName } from '../members/Nick';
 import { isMuted } from './mute';
@@ -110,6 +111,7 @@ export function MessageAlerts({ app }: { app: AppState }) {
   const close = (key: string) => setAlerts((a) => a.filter((x) => x.key !== key));
   const open = (al: Alert) => {
     close(al.key);
+    dropSpot(al.key);
     history.pushState({ prev: location.pathname }, '', al.path);
     window.dispatchEvent(new PopStateEvent('popstate'));
   };

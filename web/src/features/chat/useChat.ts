@@ -31,7 +31,9 @@ const PAGE = 100;
 
 const MSG_OUT_MS = 450;
 
-const chatCache = new Map<string, { messages: ChatMessage[]; pinned: ChatMessage[]; reads: Record<string, number> }>();
+const NONE: ChatMessage[] = [];
+const NO_READS: Record<string, number> = {};
+const chatCache = new Map<string, { messages: ChatMessage[]; pinned: ChatMessage[]; reads: Record<string, number>; more: boolean }>();
 
 /** Fired when a message lands in another chat of one of my servers: the rail refreshes its badges. */
 export const UNREAD_CHANGED = 'oreol:unread';
@@ -47,6 +49,8 @@ const away = () => phone() && document.visibilityState === 'hidden' && !voiceNow
 
 export function useChat(room: string | null, user: string) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  /** Room the state above belongs to: it is reset in an effect, after a render that already has the new room. */
+  const [stateRoom, setStateRoom] = useState(room);
   const [pinned, setPinned] = useState<ChatMessage[]>([]);
   const [view, setView] = useState<'all' | 'pinned'>('all');
   /** Request for ChatBody to scroll to a message, set by reveal(). */
@@ -55,6 +59,8 @@ export function useChat(room: string | null, user: string) {
   const [typing, setTyping] = useState<Record<string, number>>({});
   const [connected, setConnected] = useState(false);
   const [reads, setReads] = useState<Record<string, number>>({});
+  /** My read mark as sent, before the server echoes it: badges drop as soon as a message is seen. */
+  const [sentRead, setSentRead] = useState(0);
   const readSent = useRef(0);
   /** Newcomer to the chat (never marked anything read): history before they joined does not count as unread. */
   const [floor, setFloor] = useState(0);
@@ -87,11 +93,13 @@ export function useChat(room: string | null, user: string) {
     if (!room || !user) return;
     // A room opened before shows its last known list right away while the socket (re)connects.
     const cached = chatCache.get(room);
+    setStateRoom(room);
     setMessages(cached?.messages ?? []);
     setPinned(cached?.pinned ?? []);
     setReads(cached?.reads ?? {});
+    setSentRead(0);
     setFloor(0);
-    setHasMore((cached?.messages.length ?? 0) >= PAGE);
+    setHasMore(cached?.more ?? false);
     setLoaded(cached ? room : null);
     setSynced(null);
     readSent.current = 0;
@@ -246,8 +254,8 @@ export function useChat(room: string | null, user: string) {
   }, [room, user]);
 
   useEffect(() => {
-    if (room && loaded === room) chatCache.set(room, { messages: messages.filter((m) => !m.leaving), pinned, reads });
-  }, [room, loaded, messages, pinned, reads]);
+    if (room && loaded === room) chatCache.set(room, { messages: messages.filter((m) => !m.leaving), pinned, reads, more: hasMore });
+  }, [room, loaded, messages, pinned, reads, hasMore]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -298,6 +306,7 @@ export function useChat(room: string | null, user: string) {
       const r = roomRef.current;
       if (!n || !r || n <= readSent.current) return;
       readSent.current = n;
+      setSentRead(n);
       if (!raw({ type: 'read', id: n })) {
         // No open socket (reconnecting): the mark goes over HTTP now instead of being dropped.
         api(`/api/chat/${encodeURIComponent(r)}/read`, { method: 'POST', body: { id: n } }).catch(() => {
@@ -383,18 +392,21 @@ export function useChat(room: string | null, user: string) {
     return true;
   }, []);
 
+  // Until the reset runs, show the new room's cache (or nothing), never the previous room's messages.
+  const stale = stateRoom !== room;
+  const early = stale && room ? chatCache.get(room) : undefined;
   return {
-    messages,
+    messages: stale ? (early?.messages ?? NONE) : messages,
     reveal,
     jumpReq,
-    hasMore,
-    loadingOlder,
+    hasMore: stale ? !!early?.more : hasMore,
+    loadingOlder: stale ? false : loadingOlder,
     loadOlder,
     room: loaded,
     synced: synced === room && loaded === room,
-    pinned,
-    reads,
-    myRead: Math.max(reads[user] ?? 0, floor),
+    pinned: stale ? (early?.pinned ?? NONE) : pinned,
+    reads: stale ? (early?.reads ?? NO_READS) : reads,
+    myRead: stale ? Math.max(early?.reads[user] ?? 0, 0) : Math.max(reads[user] ?? 0, floor, sentRead),
     markRead,
     view,
     setView,

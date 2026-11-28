@@ -31,7 +31,6 @@ export function ChannelList({
   const voiceRows = usePeerAnim(app.voiceUsers, (p) => p.identity, `${app.server.id}:${app.voiceSource}`, 1500);
   const badge = (c: Channel, i: number) => {
     const chat = c.kind === 'voice' ? app.lobby : i === 0 ? app.general : null;
-    if (active === c.id) return null;
     const { n, at } = roomUnread(app, chat, c.room);
     if (!n) return null;
     return (
