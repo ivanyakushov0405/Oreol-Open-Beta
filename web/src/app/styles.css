@@ -1740,6 +1740,12 @@ input, textarea { font: inherit; color: inherit; }
 .member-card.sheet.expanded { top: calc(env(safe-area-inset-top) + 54px); max-height: none; }
 .sheet-handle { position: absolute; top: 0; left: 0; right: 0; height: 28px; z-index: 2; touch-action: none; cursor: grab; }
 .member-card.sheet .banner { touch-action: none; }
+/* The whole sheet drags; only scrolling content and text fields keep the finger for themselves. */
+.member-card.sheet, .member-card.sheet * { touch-action: none; }
+/* .grab-free is set from the pointer position: free space only, text keeps its own cursor. */
+.member-card.sheet.grab-free, .member-card.sheet.grab-free * { cursor: grab; }
+.member-card.sheet.dragging, .member-card.sheet.dragging * { cursor: grabbing; }
+.member-card.sheet :is(.mc-full, .mc-full *, textarea, input) { touch-action: pan-y; }
 .member-card.sheet .mc-actions.hidden { display: none; }
 .mc-server { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .mc-server-ico {
@@ -2635,7 +2641,7 @@ svg.flip path { stroke-width: 2.3; }
 [data-theme='light'] { --hl: #1e6bff; --hl-mine: #0a1a2e; --hl-fill: #1e6bff2e; }
 /* The ring stands for 1.5 s, then fades on the ease-out curve into the bubble's usual edge. */
 @property --hl-k { syntax: '<percentage>'; inherits: true; initial-value: 100%; }
-.msg.flash { animation: hl-fade .6s cubic-bezier(.2, .8, .2, 1) 1.5s forwards; }
+.msg.flash { animation: hl-fade .25s cubic-bezier(.2, .8, .2, 1) 1s forwards; }
 @keyframes hl-fade { from { --hl-k: 100%; } to { --hl-k: 0%; } }
 .msg.flash .bubble {
   --hl-now: color-mix(in srgb, var(--hl) var(--hl-k), var(--tail-edge, transparent));
@@ -3470,7 +3476,11 @@ html[data-theme='light'][data-glass='on'] .pin-banner { background: #ffffffeb; }
 [data-theme='light'] { --wordmark: #1e6bff; }
 
 .server-icon.on, .rail .server-icon.on, [data-theme='light'] .server-icon.on, [data-theme='light'] .rail .server-icon.on {
-  box-shadow: none; outline: 2px solid var(--accent-cyan); outline-offset: 2px;
+  box-shadow: none;
+}
+/* The ring is a box of its own, not an outline: at a fractional screen scale an outline rounds apart from the fill and looks shifted. */
+.server-icon.on::before {
+  content: ''; position: absolute; inset: -4px; border: 2px solid var(--accent-cyan); border-radius: 20px; pointer-events: none;
 }
 
 :root:not([data-theme='light']) {
@@ -3506,6 +3516,8 @@ html[data-theme='light'][data-glass='on'] .m-app .card { background: #ffffff73; 
 .m-settings > .m-head { position: absolute; top: 0; left: 0; right: 0; padding-top: calc(var(--sat, 0px) + 10px); pointer-events: none; }
 .m-settings > .m-head > * { pointer-events: auto; }
 .m-settings > .m-head + :is(.settings-body, .m-settings-home) { padding-top: calc(var(--sat, 0px) + 70px); overflow-y: auto; }
+/* The page content is its own layer under the header: the button rings (z-index 5) otherwise rose over it in WebKit. */
+.m-settings > .m-head + :is(.settings-body, .m-settings-home) { isolation: isolate; }
 
 :root { --g-menu-bg: color-mix(in srgb, #0d1f35 74%, transparent); --g-menu-blur: blur(26px) saturate(170%); }
 [data-theme='light'] { --g-menu-bg: #ffffffbf; --g-menu-blur: blur(26px) saturate(190%); --g2-bg: #ffffff80; --g2-bg-hover: #ffffffb3; }
@@ -4370,6 +4382,9 @@ html[data-backdrop='off'] body:not(:has(.signin)) .backdrop .bd-layer.m > svg { 
 html[data-backdrop='off'] body:not(:has(.signin)) .backdrop .bd-layer.one > svg { visibility: hidden; transition: opacity .45s ease, visibility 0s .45s !important; }
 html[data-backdrop='off'] .backdrop *, html:not([data-glows='on']) .backdrop .bd-glow,
 .backdrop .bd-layer.hold, .backdrop .bd-layer.hold * { animation-play-state: paused !important; }
+/* The live background freezes while the theme or the background switches: every frame of its sway and glows makes
+   the phone repaint the blurred layers under the switch, and the switch stalled at its start. */
+html[data-vt] .backdrop *, html[data-bg-switch] .backdrop * { animation-play-state: paused !important; }
 
 /*
   Phones: a mask on the scrolling list disabled Safari's GPU scrolling and repainted the whole list each frame.
@@ -5243,7 +5258,15 @@ html[data-theme='light'][data-glass='on'] :is(.ci-pop, .ci-more, .ci-full) { --g
 .pm-shared-icons .mc-server-ico.sm { border-radius: 50%; }
 
 /* Card: a larger status dot on the avatar. Full profile: no dot on the avatar, a larger one next to the status text. */
-.member-card .mc-avatar .avatar > .status-dot { width: 24px !important; height: 24px !important; border-width: 3.5px !important; }
+/* The ring is part of one gradient, not a border: Firefox drew a rounded border as four quarters and showed a cross between them while the avatar scaled. */
+.member-card .mc-avatar .avatar > .status-dot {
+  width: 24px !important; height: 24px !important; border: 0 !important; --dot-c: var(--status-offline);
+  background: radial-gradient(closest-side, var(--dot-c) calc(100% - 4px), var(--dot-ring, var(--bg-elevated)) calc(100% - 3.5px), var(--dot-ring, var(--bg-elevated)) calc(100% - .5px), transparent) !important;
+}
+.member-card .mc-avatar .avatar > .status-online { --dot-c: var(--status-online); }
+.member-card .mc-avatar .avatar > .status-idle { --dot-c: var(--status-idle); }
+.member-card .mc-avatar .avatar > .status-dnd { --dot-c: var(--status-dnd); }
+html[data-theme='light'][data-glass='on'] .member-card .mc-avatar .status-dot { --dot-ring: #fff; }
 .pm-identity .mc-activity { gap: 7px; font-size: 13px; }
 .pm-identity .mc-activity i { width: 10px; height: 10px; }
 
@@ -5284,8 +5307,9 @@ html:not([data-theme='light']) .chat-scroll .msg.g-cont:not(.mine):not(.flash) .
 html[data-theme='light'] .chat-scroll .msg.g-cont:not(.mine):not(.flash) .bubble {
   background: var(--bubble-l-bg) padding-box, var(--edge-cont) border-box;
 }
+/* Grouped bubbles keep the one window-wide gradient (see paintNow in MessageList). */
 html .chat-scroll .msg.mine.g-cont:not(.flash) .bubble {
-  background: linear-gradient(90deg, var(--bubble-mine-start), var(--bubble-mine-end)) padding-box, var(--edge-cont-mine) border-box;
+  background: var(--mine-grad) 0 calc(-1px * var(--by, 0)) / 100% var(--vh, 600px) no-repeat padding-box, var(--edge-cont-mine);
 }
 /* the 1px inner top line would also run into the corner: grouped bubbles keep only the soft top glow */
 html:not([data-theme='light']) .chat-scroll .msg.g-cont:not(.flash) .bubble { box-shadow: inset 0 12px 16px -14px #ffffff1a; }
@@ -5476,3 +5500,86 @@ html[data-theme] .ci-action.ci-action:not(#_)::after { inset: 0; }
 .ctrl.share-on[data-hover] { color: var(--status-online); }
 [data-theme='light'] .ctrl:not(.leave)[data-hover] { background: #0a1a2e0f; color: var(--text-primary); }
 .m-call-btn.big[data-hover] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text-primary) 60%, transparent); }
+
+/*
+  Call widget: Safari draws glass at opacity below 1 without its blur, so a widget fading in came out as a flat ghost
+  and its blur switched on with a jump at the end. The glass stays at full opacity and is revealed from the top by
+  clip-path (the 40px margin keeps the shadow); only its contents fade.
+*/
+html .m-call-box > .m-call {
+  clip-path: inset(-40px round 30px);
+  transition: opacity .3s ease, clip-path .42s cubic-bezier(.32, .72, 0, 1);
+  animation: m-call-reveal .42s cubic-bezier(.32, .72, 0, 1);
+}
+html .m-call-wrap.shut .m-call-box > .m-call {
+  opacity: 1; animation: none;
+  clip-path: inset(-40px -40px calc(100% + 40px) -40px round 30px);
+  transition-duration: .3s, .22s;
+}
+html .m-call-wrap.dragging .m-call-box > .m-call { transition: none; }
+@keyframes m-call-reveal { from { clip-path: inset(-40px -40px calc(100% + 40px) -40px round 30px); } }
+.m-call > * { transition: opacity .25s ease .1s; }
+.m-call-wrap.shut .m-call > * { opacity: 0; transition-duration: .12s; transition-delay: 0s; }
+
+/* Dialogs over settings come in smoothly: the backdrop fades, the window rises from a slightly smaller size. */
+.dialog-backdrop { animation: dlg-fade .22s ease-out both; }
+.dialog-backdrop > .dialog { animation: dlg-rise .32s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes dlg-fade { from { opacity: 0; } }
+@keyframes dlg-rise { from { transform: translateY(10px) scale(.96); } }
+
+/* Hold button: an irreversible action fires after a hold; the danger fill grows from the left, the label turns white under it. */
+.btn-hold {
+  position: relative; isolation: isolate; overflow: hidden; border: 0; cursor: pointer;
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent);
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none;
+}
+.btn-hold:disabled:not(.done) { opacity: .5; cursor: default; }
+.btn-hold .hold-fill {
+  position: absolute; inset: 0; z-index: -2; pointer-events: none; background: var(--danger);
+  transform: scaleX(0); transform-origin: left center; transition: transform .55s cubic-bezier(.2, .8, .2, 1);
+}
+.btn-hold.holding .hold-fill { transform: none; transition: transform var(--hold-ms, 1.2s) linear; }
+.btn-hold .hold-label { display: inline-flex; align-items: center; gap: 8px; }
+.btn-hold .hold-label.on {
+  position: absolute; inset: 0; justify-content: center; color: #fff;
+  clip-path: inset(0 100% 0 0); transition: clip-path .55s cubic-bezier(.2, .8, .2, 1);
+}
+.btn-hold.holding .hold-label.on { clip-path: inset(0); transition: clip-path var(--hold-ms, 1.2s) linear; }
+
+/* Mouse only: a soft glow under the pointer on any button. One page-wide layer laid over the hovered button (buttonGlow.ts). */
+.btn-glow {
+  position: fixed; left: 0; top: 0; z-index: 2147483000; pointer-events: none; overflow: hidden;
+  opacity: 0; transition: opacity .25s ease;
+  background: radial-gradient(circle 64px at var(--gx, 50%) var(--gy, 50%), var(--btn-glow, #ffffff12), #ffffff00);
+}
+.btn-glow.on { opacity: 1; }
+[data-theme='light'] .btn-glow { --btn-glow: #ffffff66; }
+.btn-hold .hold-label { display: inline-grid; place-items: center; }
+.btn-hold .hold-label.on { display: grid; }
+.btn-hold .hold-label > * { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 8px; }
+.btn-hold .hold-label > .hold-alt { visibility: hidden; }
+.field-hint.empty { visibility: hidden; }
+.btn-glow.strong { --btn-glow: #ffffff24; }
+[data-theme='light'] .btn-glow.strong { --btn-glow: #ffffff80; }
+/*
+  Language: the globe turns. Eight meridians every 45 degrees around the ball, each a half-ellipse scaled by the sine of
+  its longitude, faded by its cosine (gone at the edges and on the back). One angle (--turn) turns them all, so the turn
+  speeds up and settles as one. Half a turn is a whole number of steps, so the end looks like the start. In this menu the
+  still icon is drawn with the same meridians instead of its lens: swapping back to the lens at the end showed as a jerk
+  (the two draw their lines a little differently).
+*/
+@property --turn { syntax: '<angle>'; inherits: true; initial-value: 0deg; }
+.settings-nav .nav-item[data-ico='globe'] .si svg :is(.meridian, .m) { transform-box: view-box; transform-origin: 12px 12px; }
+/* The squeeze must not thin the line: near the middle a meridian vanished with its stroke. */
+.settings-nav .nav-item[data-ico='globe'] .si svg .m { vector-effect: non-scaling-stroke; }
+/* Kept inside the ball: squeezed to a line in the middle, a meridian's ends stuck out above and below it. */
+.settings-nav .nav-item[data-ico='globe'] .si svg .mg { clip-path: circle(8.5px at 12px 12px) view-box; }
+.settings-nav .nav-item[data-ico='globe'] .si svg .meridian { opacity: 0; }
+.settings-nav .nav-item[data-ico='globe'][data-press] .si svg .mg { animation: si-turn .8s cubic-bezier(.4, 0, .2, 1); }
+.settings-nav .nav-item[data-ico='globe'] .si svg .m {
+  --lon: calc(var(--lon0) + var(--turn));
+  /* +.01: a zero-width path is not drawn at all. */
+  transform: scaleX(calc(sin(var(--lon)) + .01));
+  opacity: clamp(0, calc((cos(var(--lon)) - .383) / .541), 1);
+}
+@keyframes si-turn { to { --turn: 180deg; } }

@@ -260,8 +260,9 @@ export function VoiceDevices() {
         gain.gain.value = getPrefs().inputVolume;
         src = ac.createMediaStreamSource(stream);
         src.connect(gain);
+        // The sound goes through the analyser: Safari leaves a branch that leads nowhere unprocessed and the meter read silence.
         gain.connect(an);
-        gain.connect(dest);
+        an.connect(dest);
         const buf = new Float32Array(1024);
         let smooth = -100;
         const loop = () => {

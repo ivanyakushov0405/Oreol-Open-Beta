@@ -41,7 +41,13 @@ export function useMicLevel(ref: RefObject<HTMLElement>, enabled: boolean, getTr
         track = t;
         if (t && t.readyState === 'live') {
           ac ??= new AudioContext();
-          an ??= Object.assign(ac.createAnalyser(), { fftSize: 1024 });
+          if (!an) {
+            an = Object.assign(ac.createAnalyser(), { fftSize: 1024 });
+            // Safari processes only nodes that lead to an output: a silent path to the speakers keeps the analyser fed.
+            const mute = ac.createGain();
+            mute.gain.value = 0;
+            an.connect(mute).connect(ac.destination);
+          }
           src = ac.createMediaStreamSource(new MediaStream([t]));
           src.connect(an);
         }

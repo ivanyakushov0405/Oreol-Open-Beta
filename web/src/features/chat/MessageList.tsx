@@ -7,7 +7,8 @@ import { Avatar } from '../../shared/ui/Avatar';
 import { Nick } from '../members/Nick';
 import { userMenuProps } from '../members/userMenu';
 import { unreadCount } from './unread';
-import { scrollEase } from '../../shared/scroll';
+import { easing, scrollEase, stopEase } from '../../shared/scroll';
+import { useEdgeSpring } from '../../shared/ui/edgeSpring';
 import { openProfile } from '../profile/profile';
 import { LinkPreview } from './LinkPreview';
 import { firstLink, LONG_PRESS_MS, mentionsMe, withMentions } from './mentions';
@@ -40,6 +41,7 @@ export interface MessageActions {
   onToggle?: (m: ChatMessage) => void;
   onJump?: (id: number | string) => void;
   focus?: { id: number | string; n: number } | null;
+  /** The pin to show: the one on screen or the latest above; a negative id means no pin row is rendered above, so the latest pin older than that first rendered row. */
   onView?: (pinId: number) => void;
   /** The newest message that has been on screen: the read mark follows it, not the newest loaded one. */
   onSeen?: (id: number) => void;
@@ -474,6 +476,8 @@ function MessageListImpl({
   const toBottom = () => {
     const el = ref.current;
     if (!el) return;
+    // A jump still holding its message in place must let go, or it pulls the list back up.
+    stopEase(el);
     if (toFirstUnread(el)) return;
     stick.current = true;
     setUnread(0);
@@ -484,7 +488,8 @@ function MessageListImpl({
       setRange(Math.max(0, list.length - WINDOW), list.length);
       return;
     }
-    scrollEase(el, rest(el));
+    // The end is read every frame: rows below that grow during the scroll (previews, pictures) must not leave it short.
+    scrollEase(el, () => rest(el));
   };
 
   /** With unread messages below, the button puts the "New" line (or the first unread message) in the middle of the
@@ -627,7 +632,8 @@ function MessageListImpl({
           break;
         }
       }
-      onViewRef.current(visible || above);
+      const first = Number(el.querySelector<HTMLElement>(':scope > [data-mid]')?.dataset.mid) || 0;
+      onViewRef.current(visible || above || -first);
     });
   };
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
@@ -658,12 +664,19 @@ function MessageListImpl({
     const an = anchor.current;
     anchor.current = null;
     const row = an && el && !stick.current ? el.querySelector<HTMLElement>(`:scope > [data-mid="${CSS.escape(an.id)}"]`) : null;
+    // Until the room is placed, and while it is held at its restored spot or at the "New" line, the user has not
+    // scrolled: the jumps that put it there read as a fast move up, and a glide on them fought the hold (the chat shook
+    // after a reload).
+    const fling = (el: HTMLElement) => {
+      if (placed.current !== room || holding.current === room || centering.current === room) motion.current.v = 0;
+      else glide(el, motion.current);
+    };
     if (el && row) {
       el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - an!.top;
-      glide(el, motion.current);
+      fling(el);
     } else if (el && was && first && first < was.id && !stick.current && placed.current === room) {
       el.scrollTop += el.scrollHeight - was.h;
-      glide(el, motion.current);
+      fling(el);
     }
     if (el && placed.current !== room && messages.length) {
       // Cached rows, before the fresh ones arrive, sit at the same spot too: left at the top, the start of the chat flashed.
@@ -732,8 +745,23 @@ function MessageListImpl({
     };
   }, []);
 
+  const flashed = useRef<number | null>(null);
+  /** The jump being carried out: once taken it runs to the end however long the window takes to reach its message. */
+  const jumping = useRef<number | null>(null);
   useEffect(() => {
-    if (!focus || Date.now() - focus.n > 1500) return;
+    // The effect reruns while the window moves (also when "Down" is pressed right after): a jump that is done must not
+    // move the window back to its message or scroll to it again, or "Down" stopped halfway or the list came back.
+    if (!focus || flashed.current === focus.n) return;
+    // Only a fresh request is taken (a list mounted later must not replay an old one), but one already taken is not
+    // dropped by the clock: a slow render of a long window let it expire halfway and the list stayed where it was.
+    if (jumping.current !== focus.n) {
+      if (Date.now() - focus.n > 1500) return;
+      jumping.current = focus.n;
+    }
+    // A jump is the user moving: the restored spot (after a reload) and the centering on new messages let go of the
+    // list, or they pulled it back while it flew to the message (the pin bar is outside the list, so no wheel or touch
+    // on it released them).
+    holding.current = centering.current = null;
     // The message is loaded but outside the window: widen the window to it, the jump happens on the next render.
     const at = all.findIndex((m) => String(m.id) === String(focus.id));
     if (at >= 0 && (at < firstIdx || at >= endIdx)) {
@@ -743,17 +771,29 @@ function MessageListImpl({
     }
     const row = ref.current?.querySelector<HTMLElement>(`[data-mid="${CSS.escape(String(focus.id))}"]`);
     if (!row) return;
+    flashed.current = focus.n;
     stick.current = false;
     // Only the list scrolls: scrollIntoView also moved the phone stage sideways and broke the swipes.
     const el = ref.current!;
-    const box = el.getBoundingClientRect();
-    const r = row.getBoundingClientRect();
-    scrollEase(el, el.scrollTop + r.top + r.height / 2 - (box.top + box.height / 2));
+    const sel = `:scope > [data-mid="${CSS.escape(String(focus.id))}"]`;
+    // Measured every frame: link previews and pictures above the message load during the scroll and push it down.
+    scrollEase(el, () => {
+      const cur = row.isConnected ? row : el.querySelector<HTMLElement>(sel);
+      if (!cur) return el.scrollTop;
+      const box = el.getBoundingClientRect();
+      const r = cur.getBoundingClientRect();
+      return el.scrollTop + r.top + r.height / 2 - (box.top + box.height / 2);
+    });
+    // The class comes off when the fade ends rather than on a timer a rerun would cancel (that left the ring standing).
     row.classList.remove('flash');
     void row.offsetWidth;
     row.classList.add('flash');
-    const id = window.setTimeout(() => row.classList.remove('flash'), 2150);
-    return () => window.clearTimeout(id);
+    const off = (e: AnimationEvent) => {
+      if (e.target !== row || e.animationName !== 'hl-fade') return;
+      row.classList.remove('flash');
+      row.removeEventListener('animationend', off);
+    };
+    row.addEventListener('animationend', off);
   }, [focus, firstIdx, endIdx]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cancelPress = () => {
@@ -765,64 +805,7 @@ function MessageListImpl({
     }
     press.current = null;
   };
-  const cancelPressRef = useRef(cancelPress);
-  cancelPressRef.current = cancelPress;
-  // A chat shorter than the screen does not scroll, so the finger got nothing: the list follows it with resistance
-  // and springs back on release, as a scrolling list does at its ends on a phone.
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    let from: { x: number; y: number } | null = null;
-    let on = false;
-    const reach = () => el.clientHeight * 0.3;
-    const down = (e: TouchEvent) => {
-      from = null;
-      on = false;
-      if (e.touches.length !== 1 || el.scrollHeight - el.clientHeight > 1) return;
-      from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-    };
-    const move = (e: TouchEvent) => {
-      if (!from) return;
-      const t = e.touches[0];
-      const dx = t.clientX - from.x;
-      const dy = t.clientY - from.y;
-      if (!on) {
-        if (Math.abs(dy) < 8) return;
-        // A sideways move is a swipe (reply, back): not ours.
-        if (Math.abs(dx) > Math.abs(dy)) return void (from = null);
-        on = true;
-        cancelPressRef.current();
-        el.style.transition = 'none';
-      }
-      if (e.cancelable) e.preventDefault();
-      const d = reach();
-      // The farther it goes, the harder it pulls back (the curve phones use at scroll ends).
-      const off = Math.sign(dy) * (1 - 1 / ((Math.abs(dy) * 0.55) / d + 1)) * d;
-      el.style.transform = `translateY(${off}px)`;
-    };
-    const up = () => {
-      if (!on) return void (from = null);
-      from = null;
-      on = false;
-      el.style.transition = 'transform .5s cubic-bezier(.25, 1.25, .5, 1)';
-      el.style.transform = '';
-      const done = () => {
-        el.style.transition = '';
-        el.removeEventListener('transitionend', done);
-      };
-      el.addEventListener('transitionend', done);
-    };
-    el.addEventListener('touchstart', down, { passive: true });
-    el.addEventListener('touchmove', move, { passive: false });
-    el.addEventListener('touchend', up);
-    el.addEventListener('touchcancel', up);
-    return () => {
-      el.removeEventListener('touchstart', down);
-      el.removeEventListener('touchmove', move);
-      el.removeEventListener('touchend', up);
-      el.removeEventListener('touchcancel', up);
-    };
-  }, []);
+  useEdgeSpring(ref, cancelPress);
   const SWIPE_REPLY = 56;
   const endSwipe = () => {
     const sw = swipe.current;
@@ -1273,6 +1256,9 @@ function riseNew(el: HTMLElement, grow: number, after: number) {
  */
 function glide(el: HTMLElement, mo: { t: number; v: number; touch: boolean; top: number }) {
   mo.top = el.scrollTop;
+  // A scroll already under way (a jump to a message, "Down") is not a fling: the rows put back above it read as a
+  // fast move up, and the glide cut the jump short.
+  if (easing(el)) return void (mo.v = 0);
   if (mo.touch || mo.v > -0.4 || performance.now() - mo.t > 80) return;
   const dist = Math.min(-mo.v * 160, el.clientHeight * 0.7);
   mo.v = 0;

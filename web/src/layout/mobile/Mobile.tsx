@@ -23,6 +23,7 @@ import { Elapsed } from '../../features/voice/VoiceStatus';
 import { ChatsIcon, Icon, SlidersIcon, type IconName } from '../../shared/icons';
 import { handleOf, type Channel, type ServerId } from '../../shared/model';
 import { Avatar, Banner, BannerTop } from '../../shared/ui/Avatar';
+import { useEdgeSpring } from '../../shared/ui/edgeSpring';
 import { MobileCall, MobileCallPill, PILL_SPACE } from './MobileCall';
 import { Head } from './MobileHead';
 import { useServerSwipe } from './serverSwipe';
@@ -36,7 +37,7 @@ type Tab = 'servers' | 'chats' | 'you';
 const SLIDE_MS = 220;
 export const SLIDE_IN_MS = 340;
 /** Pause after leaving the voice screen before the call widget comes in. */
-const CALL_AFTER_VOICE_MS = 400;
+const CALL_AFTER_VOICE_MS = 300;
 
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: 'servers', get label() { return t('Серверы'); }, icon: 'servers' },
@@ -83,6 +84,13 @@ function useLagged(on: boolean, ms: number) {
     return () => window.clearTimeout(id);
   }, [on, ms]);
   return v;
+}
+
+/** A settings page that springs under the finger even when it is too short to scroll. */
+function SpringScroll(props: React.HTMLAttributes<HTMLDivElement>) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEdgeSpring(ref);
+  return <div ref={ref} {...props} />;
 }
 
 export function Mobile({ app }: { app: AppState }) {
@@ -880,7 +888,7 @@ export function Mobile({ app }: { app: AppState }) {
       {settingsHome && (
         <div className={'m-settings' + belowVoice + slide('home')}>
           <Head title={t('Настройки')} onBack={() => close('home', () => setSettingsHome(false))} />
-          <div className="m-settings-home">
+          <SpringScroll className="m-settings-home">
             <div className="m-list glass m-account-row">
               <Avatar name={app.name} size={56} status={app.status} />
               <span className="info">
@@ -914,7 +922,7 @@ export function Mobile({ app }: { app: AppState }) {
                 <span className="grow">{t('Выйти')}</span>
               </button>
             </div>
-          </div>
+          </SpringScroll>
         </div>
       )}
 
@@ -922,7 +930,7 @@ export function Mobile({ app }: { app: AppState }) {
         <div className={'m-settings' + belowVoice + slide('shome')}>
           <Hold hold={holdUnder.current}>
           <Head title={t('Настройки сервера')} onBack={() => close('shome', () => setServerHome(false))} />
-          <div className="m-settings-home">
+          <SpringScroll className="m-settings-home">
             <div className="m-list glass">
               {SERVER_NAV.filter((n) => !n.group && n.id !== 'moderation').map((n) => (
                 <button
@@ -958,7 +966,7 @@ export function Mobile({ app }: { app: AppState }) {
                 </button>
               ))}
             </div>
-          </div>
+          </SpringScroll>
           </Hold>
         </div>
       )}
@@ -967,9 +975,9 @@ export function Mobile({ app }: { app: AppState }) {
         <div className={'m-settings' + belowVoice + slide('ssec')}>
           <Hold hold={holdUnder.current}>
           <Head title={SERVER_NAV.find((n) => n.id === serverSection)?.label ?? t('Сервер')} fromTitle={t('Настройки сервера')} onBack={() => close('ssec', () => setServerSection(null))} />
-          <div className="settings-body" style={{ overflowY: 'auto' }}>
+          <SpringScroll className="settings-body" style={{ overflowY: 'auto' }}>
             <ServerSettingsBody app={app} section={serverSection} />
-          </div>
+          </SpringScroll>
           </Hold>
         </div>
       )}
@@ -977,9 +985,9 @@ export function Mobile({ app }: { app: AppState }) {
       {settings && (
         <div className={'m-settings' + belowVoice + slide('settings')}>
           <Head title={userSectionTitle(settings)} fromTitle={settingsHome ? t('Настройки') : undefined} onBack={() => close('settings', () => setSettings(null))} />
-          <div className="settings-body" style={{ overflowY: 'auto' }}>
+          <SpringScroll className="settings-body" style={{ overflowY: 'auto' }}>
             <UserSettingsBody app={app} section={settings} onSection={setSettings} />
-          </div>
+          </SpringScroll>
         </div>
       )}
       </div>

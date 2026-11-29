@@ -94,7 +94,6 @@ export const EN: Record<string, string> = {
   'чат «{0}»': 'the "{0}" chat',
   'Скопировано': 'Copied',
   'Не удалось скопировать': 'Could not copy',
-  'Сообщение слишком старое, его нет в загруженной истории': 'The message is too old, it is not in the loaded history',
   'Не удалось сохранить фото': 'Could not save the photo',
   'Сохранить фото': 'Save photo',
   'Копировать изображение': 'Copy image',
@@ -294,8 +293,8 @@ export const EN: Record<string, string> = {
   'Удалить аккаунт?': 'Delete account?',
   'Аккаунт будет удалён без возможности восстановления. Для подтверждения введите пароль.':
     'The account will be deleted permanently. Enter your password to confirm.',
-  'Удаляем…': 'Deleting…',
   'Удалить навсегда': 'Delete forever',
+  'Удерживайте': 'Hold',
   'Сменить баннер': 'Change banner',
   'Сменить аватар': 'Change avatar',
   'Не удалось обновить изображение': 'Could not update the image',

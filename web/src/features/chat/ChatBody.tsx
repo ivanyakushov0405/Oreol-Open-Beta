@@ -582,7 +582,8 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
   };
   const jump = (id: Id) => {
     if (!byId.has(String(id))) {
-      app.notify(t('Сообщение слишком старое, его нет в загруженной истории'));
+      // An old message (a pin from long ago) is not loaded yet: load history back to it, then jump (as search does).
+      void chat.reveal(id).then((ok) => !ok && app.notify(t('Сообщение не найдено, возможно его удалили')));
       return;
     }
     if (pinnedView) chat.setView('all');
@@ -760,8 +761,8 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
   const pins = chat.pinned;
   let pinIdx = pins.findIndex((p) => Number(p.id) === viewPin);
   if (pinIdx < 0 && pins.length) {
-    // None in the loaded list: the latest pin is older than loaded history, otherwise the first one.
-    const firstLoaded = chat.messages.length ? Number(chat.messages[0].id) : Infinity;
+    // No pin row above among the rendered rows: the latest pin older than them (or than loaded history), otherwise the first one.
+    const firstLoaded = viewPin < 0 ? -viewPin : chat.messages.length ? Number(chat.messages[0].id) : Infinity;
     pins.forEach((p, i) => {
       if (Number(p.id) < firstLoaded) pinIdx = i;
     });

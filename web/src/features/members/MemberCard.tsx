@@ -8,6 +8,30 @@ import { ZoomAvatar } from '../chat/Photos';
 import { dateFormat, t } from '../../shared/i18n';
 
 const sinceFmt = dateFormat({ day: 'numeric', month: 'long', year: 'numeric' });
+/** Parts of the phone sheet that do not drag it: controls and the content panels. Only the sheet's own background drags. */
+const SHEET_NO_DRAG = 'button:not(.sheet-handle), a, input, textarea, select, [role="button"]:not(.sheet-handle), [role="tab"], .mc-avatar, .pm-avatar, .mc-info';
+
+/** Whether a press at (x, y) on the sheet drags it: free space only, not controls, text or scrolling content. */
+function grabbable(target: HTMLElement, card: HTMLElement, x: number, y: number, mouse: boolean) {
+  if (target.closest(SHEET_NO_DRAG)) return false;
+  // A finger on scrolling content scrolls it; a mouse scrolls with the wheel, so it can drag there too.
+  for (let el: HTMLElement | null = target; !mouse && el && el !== card; el = el.parentElement) {
+    if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return false;
+  }
+  return !overText(target, x, y);
+}
+
+/** Whether the point lies on a line of text inside the element (its box is often wider than the text). */
+function overText(el: HTMLElement, x: number, y: number) {
+  const range = document.createRange();
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (!n.textContent?.trim()) continue;
+    range.selectNodeContents(n);
+    for (const r of range.getClientRects()) if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+  }
+  return false;
+}
 
 export function MemberCard({
   name,
@@ -90,20 +114,35 @@ export function MemberCard({
       /* ignore */
     }
   };
+  /** A tap toggles the sheet only on the handle and the banner; elsewhere it would fire on every stray touch. */
+  const tapToggles = useRef(false);
   const grab = {
     onPointerDown: (e: React.PointerEvent) => {
+      const target = e.target as HTMLElement;
+      if (!grabbable(target, e.currentTarget as HTMLElement, e.clientX, e.clientY, e.pointerType === 'mouse')) return;
+      tapToggles.current = !!target.closest('.sheet-handle, .banner');
+      // A mouse press on free space would otherwise start a text selection.
+      if (e.pointerType === 'mouse') e.preventDefault();
       dragFrom.current = e.clientY;
       dragAt.current = e.timeStamp;
       if (ref.current && h0 !== null) range.current = Math.max(1, ref.current.offsetHeight - h0);
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     },
     onPointerMove: (e: React.PointerEvent) => {
-      if (dragFrom.current === null) return;
+      if (dragFrom.current === null) {
+        // The grab cursor shows only over free space, so text keeps its text cursor.
+        if (e.pointerType === 'mouse' && !e.buttons) {
+          const card = e.currentTarget as HTMLElement;
+          card.classList.toggle('grab-free', grabbable(e.target as HTMLElement, card, e.clientX, e.clientY, true));
+        }
+        return;
+      }
       drag.current = e.clientY - dragFrom.current;
       if (drag.current && !dragging) setDragging(true);
       place(drag.current);
     },
     onPointerUp: (e: React.PointerEvent) => {
+      if (dragFrom.current === null) return;
       const dy = drag.current;
       const v = dy / Math.max(1, e.timeStamp - dragAt.current);
       dragFrom.current = null;
@@ -111,7 +150,9 @@ export function MemberCard({
       setDragging(false);
       place(0);
       const far = range.current * 0.25;
-      if (Math.abs(dy) < 6) setExpanded((x) => !x);
+      if (Math.abs(dy) < 6) {
+        if (tapToggles.current) setExpanded((x) => !x);
+      }
       else if (!expanded && (dy < -far || (dy < -30 && v < -0.5))) setExpanded(true);
       else if (expanded && (dy > far || (dy > 30 && v > 0.5))) setExpanded(false);
       else if (!expanded && dy > 60) onClose();
@@ -214,10 +255,9 @@ export function MemberCard({
           </div>
         </>
       )}
-      {(me || !sheet) && (
-        <div className={'mc-actions' + (sheet && extras && !full && !me ? ' hidden' : '')}>
-          {/* On the phone sheet the full profile is the expanded sheet itself. */}
-          <button type="button" className="mc-btn" onClick={sheet && staged ? () => setExpanded(true) : onProfile}>
+      {!sheet && (
+        <div className="mc-actions">
+          <button type="button" className="mc-btn" onClick={onProfile}>
             {t('Профиль')}
           </button>
         </div>
@@ -257,13 +297,14 @@ export function MemberCard({
         }}
         role="dialog"
         aria-label={t('Профиль {0}', { 0: name })}
+        {...(sheet ? grab : {})}
       >
         {sheet && (
-          <div className="sheet-handle" {...grab} aria-label={expanded ? t('Свернуть') : t('Развернуть')} role="button">
+          <div className="sheet-handle" aria-label={expanded ? t('Свернуть') : t('Развернуть')} role="button">
             <span className="sheet-grab" aria-hidden="true" />
           </div>
         )}
-        <Banner name={name} {...(sheet ? grab : {})} />
+        <Banner name={name} />
         {staged ? (
           // Own key: the plain card is replaced, not turned into the stack, or its layers start from the card's styles and fade.
           <div className="mc-stack" key="stack">

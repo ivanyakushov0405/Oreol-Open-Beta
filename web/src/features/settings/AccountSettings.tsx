@@ -5,6 +5,7 @@ import { api, ApiError, type Me } from '../../shared/api';
 import { Icon, StrikeIcon } from '../../shared/icons';
 import { handleOf } from '../../shared/model';
 import { Avatar, Banner } from '../../shared/ui/Avatar';
+import { HoldButton } from '../../shared/ui/HoldButton';
 import { STATUS_ITEMS } from '../account/AccountMenu';
 import { pressIcon } from './SettingsScreen';
 import { t } from '../../shared/i18n';
@@ -42,8 +43,7 @@ function Dialog({ title, children, onClose }: { title: string; children: ReactNo
   return createPortal(
     <div
       className="dialog-backdrop"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-      onKeyDown={(e) => {
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}      onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
           onClose();
@@ -150,8 +150,7 @@ function DeleteDialog({ app, onClose }: { app: AppState; onClose: () => void }) 
   const [password, setPassword] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     setBusy(true);
     setErr(null);
     try {
@@ -164,33 +163,36 @@ function DeleteDialog({ app, onClose }: { app: AppState; onClose: () => void }) 
   };
   return (
     <Dialog title={t('Удалить аккаунт?')} onClose={onClose}>
-      <form className="dialog-form" onSubmit={submit}>
+      {/* Enter in the password field does nothing: deleting takes holding the button. */}
+      <form className="dialog-form" onSubmit={(e) => e.preventDefault()}>
         <p className="hint" style={{ margin: 0 }}>
           {t('Аккаунт будет удалён без возможности восстановления. Для подтверждения введите пароль.')}
         </p>
-        <AccField label={t('Пароль')} error={err ?? undefined}>
+        <AccField label={t('Пароль')} error={err ?? undefined} reserve>
           <PasswordInput autoComplete="new-password" autoFocus value={password} onChange={setPassword} />
         </AccField>
         <div className="dialog-actions">
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             {t('Отмена')}
           </button>
-          <button type="submit" className="btn btn-primary" disabled={busy || !password}>
+          <HoldButton onDone={submit} disabled={busy || !password}>
             <Icon name="trash" size={20} />
-            {busy ? t('Удаляем…') : t('Удалить навсегда')}
-          </button>
+            {/* The label stays put while deleting: a different text changed the width and the full button jerked. */}
+            {t('Удалить навсегда')}
+          </HoldButton>
         </div>
       </form>
     </Dialog>
   );
 }
 
-function AccField({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
+/** `reserve` keeps the error line's space while there is no error, so the buttons below do not jump when it appears. */
+function AccField({ label, error, reserve, children }: { label: string; error?: string; reserve?: boolean; children: ReactNode }) {
   return (
     <label className="acc-input">
       <span className="field-label">{label}</span>
       {children}
-      {error && <span className="field-hint error">{error}</span>}
+      {(error || reserve) && <span className={'field-hint error' + (error ? '' : ' empty')}>{error || ' '}</span>}
     </label>
   );
 }

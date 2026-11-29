@@ -235,7 +235,16 @@ export function useVoice(user: string) {
         // Own camera at 720p 30 fps (without an explicit size phones often captured 640x480).
         videoCaptureDefaults: { resolution: VideoPresets.h720.resolution, ...(getAudioPrefs().videoId ? { deviceId: getAudioPrefs().videoId } : {}) },
         audioOutput: getAudioPrefs().outputId ? { deviceId: getAudioPrefs().outputId } : undefined,
-        publishDefaults: { dtx: false, red: true, videoEncoding: { maxBitrate: 2_000_000, maxFramerate: 30 }, videoSimulcastLayers: [VideoPresets.h180, VideoPresets.h360] },
+        publishDefaults: {
+          dtx: false,
+          red: true,
+          videoEncoding: { maxBitrate: 2_000_000, maxFramerate: 30 },
+          videoSimulcastLayers: [VideoPresets.h180, VideoPresets.h360],
+          // A muted microphone is really released on phones: iOS otherwise kept recording (the indicator stayed on)
+          // and played its mic-off sound every time the app went to the background. Not on desktop: there a Bluetooth
+          // headset would switch profiles (and sound) on every mute.
+          stopMicTrackOnMute: IS_MOBILE_DEVICE,
+        },
         webAudioMix: true,
         // A reload must not drop us from the channel, so no "leave" is sent when the page unloads.
         // After reload we join with the same identity: LiveKit replaces the old connection and others see no leave/join.
