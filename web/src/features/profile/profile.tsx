@@ -1,11 +1,11 @@
 import { presenceLine } from '../account/status';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { paths } from '../../app/router';
 import type { AppState } from '../../app/useAppState';
 import { api, useUser, type Member } from '../../shared/api';
-import { Icon } from '../../shared/icons';
-import { handleOf, nameColor, type Server } from '../../shared/model';
+import { Icon, type IconName } from '../../shared/icons';
+import { handleOf, nameColor, serverBackground, type Server } from '../../shared/model';
 import { Avatar, Banner } from '../../shared/ui/Avatar';
 import { MENTION_EVENT } from '../chat/mentions';
 import { ZoomAvatar } from '../chat/Photos';
@@ -86,34 +86,73 @@ function goServer(server: Server) {
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
-export function ProfileDetails({ app, name, onClose }: { app: AppState; name: string; onClose: () => void }) {
+export function ProfileDetails({ app, name, onClose, sheetSince, nicknameEditor }: {
+  app: AppState; name: string; onClose: () => void; sheetSince?: string; nicknameEditor?: React.ReactNode;
+}) {
   const profile = useUser(name);
   const me = name === app.name;
   const display = profile?.displayName || name;
   const status = app.statusOf(name);
-  const inVoice = app.voiceUsers.some((v) => v.identity === name);
-  const activity = inVoice ? t('В голосовом · {0}', { 0: app.voiceChannel?.name ?? t('Голосовой') }) : presenceLine(status, app.lastSeenOf(name));
+  const voiceAt = app.voiceWhere(name);
+  const activity = voiceAt ? t('В голосовом · {0}', { 0: voiceAt.name }) : presenceLine(status, app.lastSeenOf(name));
   const created = fmt(profile?.createdAt);
   const later = (what: string) => () => app.notify(t('{0} скоро будут', { 0: what }));
   const shared = useSharedServers(app.servers, name);
   const [sharedOpen, setSharedOpen] = useState(false);
+  const sheet = sheetSince !== undefined;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const compactInfo = useRef<HTMLDivElement>(null);
+  const fullInfo = useRef<HTMLDivElement>(null);
+  const sharedInfo = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!sheet || !bodyRef.current || !compactInfo.current || !fullInfo.current || !sharedInfo.current) return;
+    const body = bodyRef.current;
+    const panels = [compactInfo.current, fullInfo.current, sharedInfo.current];
+    const measure = () => panels.forEach((panel, index) => {
+      body.style.setProperty(['--compact-info-h', '--full-info-h', '--shared-info-h'][index], `${panel.offsetHeight}px`);
+    });
+    measure();
+    const observer = new ResizeObserver(measure);
+    panels.forEach((panel) => observer.observe(panel));
+    return () => observer.disconnect();
+  }, [sheet]);
   const open = (server: Server) => {
     onClose();
     goServer(server);
   };
+  const actionContent = (icon: IconName, label: string, size = 24) => {
+    const content = <><Icon name={icon} size={size} />{label}</>;
+    return sheet ? <span className="pm-sheet-action-content">{content}</span> : content;
+  };
   return (
-    <div className="pm-body">
+    <div className={'pm-body' + (sheet ? ' pm-sheet-body' : '')} ref={bodyRef}>
       <ZoomAvatar className="pm-avatar" url={profile?.avatar}>
         <Avatar name={name} size={96} />
       </ZoomAvatar>
-      <div className="pm-identity">
+      {sheet ? (
+        <div className="pm-identity pm-sheet-identity">
+          <div className="pm-sheet-swap">
+            {nicknameEditor ? <>
+              <div className="pm-sheet-compact pm-sheet-nickname">{nicknameEditor}</div>
+              <h2 className="pm-sheet-expanded" style={{ color: nameColor(name) }}>{display}</h2>
+            </> : <h2 style={{ color: nameColor(name) }}>{display}</h2>}
+          </div>
+          <div className="pm-sheet-swap">
+            <span className="mc-handle pm-sheet-compact">{display} · {handleOf(name)}</span>
+            <span className="mc-activity pm-sheet-presence">
+              <i className={`pm-sheet-dot status-${status}`} aria-hidden="true" />
+              <span className="pm-sheet-expanded">{activity}</span>
+            </span>
+          </div>
+        </div>
+      ) : <div className="pm-identity">
         <h2 style={{ color: nameColor(name) }}>{display}</h2>
         <span className="mc-activity">
           <i className={`status-${status}`} />
           {activity}
         </span>
-      </div>
-      <div className="pm-actions">
+      </div>}
+      <div className={'pm-actions' + (sheet ? ' pm-sheet-actions' : '')}>
         {me ? (
           <button
             type="button"
@@ -123,18 +162,15 @@ export function ProfileDetails({ app, name, onClose }: { app: AppState; name: st
               window.dispatchEvent(new Event(EDIT_PROFILE_EVENT));
             }}
           >
-            <Icon name="pencil" size={20} />
-            {t('Редактировать')}
+            {actionContent('pencil', t('Редактировать'), 20)}
           </button>
         ) : (
           <>
             <button type="button" className="mc-btn primary" onClick={later(t('Личные сообщения'))}>
-              <Icon name="chats" size={24} />
-              {t('Написать')}
+              {actionContent('chats', t('Написать'))}
             </button>
             <button type="button" className="mc-btn" onClick={later(t('Личные звонки'))}>
-              <Icon name="phone" size={24} />
-              {t('Позвонить')}
+              {actionContent('phone', t('Позвонить'))}
             </button>
             <button
               type="button"
@@ -144,14 +180,27 @@ export function ProfileDetails({ app, name, onClose }: { app: AppState; name: st
                 openUserMenu(name, r.left, r.bottom + 6, true, profileFromChat());
               }}
             >
-              <Icon name="more" size={24} />
-              {t('Ещё')}
+              {actionContent('more', t('Ещё'))}
             </button>
           </>
         )}
       </div>
 
-      <div className="mc-info">
+      <div className={'mc-info' + (sheet ? ' pm-sheet-info' : '')}>
+        <div className={sheet ? 'pm-sheet-info-window' : undefined}>
+        {sheet && (
+          <div className="pm-sheet-info-content pm-sheet-compact" ref={compactInfo}>
+            <section>
+              <div className="mc-over">{t('Роли')}</div>
+              <div className="mc-roles"><span className="mc-role"><i style={{ background: 'var(--role-everyone, #5c7590)' }} />@everyone</span></div>
+            </section>
+            {sheetSince && <section>
+              <div className="mc-over">{t('На сервере с')}</div>
+              <div className="mc-value muted">{fmt(sheetSince)}</div>
+            </section>}
+          </div>
+        )}
+        <div className={sheet ? 'pm-sheet-info-content pm-sheet-expanded' : undefined} ref={fullInfo}>
         <section>
           <div className="mc-over">{t('Имя пользователя')}</div>
           <div className="mc-value">{handleOf(name)}</div>
@@ -168,9 +217,12 @@ export function ProfileDetails({ app, name, onClose }: { app: AppState; name: st
             <div className="mc-value muted">{created}</div>
           </section>
         )}
+        </div>
+        </div>
       </div>
 
-      <div className="mc-info">
+      <div className={sheet ? 'pm-sheet-shared' : undefined}>
+      <div className={'mc-info pm-shared-card' + (sheet ? ' pm-sheet-expanded' : '')} ref={sharedInfo}>
         <section className={'pm-shared-wrap' + (sharedOpen ? ' open' : '')}>
           <button
             type="button"
@@ -188,9 +240,9 @@ export function ProfileDetails({ app, name, onClose }: { app: AppState; name: st
                 <span
                   key={server.id}
                   className="mc-server-ico sm"
-                  style={{ background: server.gradient, '--i': list.length - 1 - i + (shared.length > SHARED_ICONS ? 1 : 0) } as React.CSSProperties}
+                  style={{ background: serverBackground(server), '--i': list.length - 1 - i + (shared.length > SHARED_ICONS ? 1 : 0) } as React.CSSProperties}
                 >
-                  {server.short}
+                  {!server.avatar && server.short}
                 </span>
               ))}
               {shared && shared.length > SHARED_ICONS && (
@@ -208,12 +260,12 @@ export function ProfileDetails({ app, name, onClose }: { app: AppState; name: st
                   <button
                     type="button"
                     className="mc-server-ico pm-server-go"
-                    style={{ background: server.gradient }}
+                    style={{ background: serverBackground(server) }}
                     aria-hidden="true"
                     tabIndex={-1}
                     onClick={() => open(server)}
                   >
-                    {server.short}
+                    {!server.avatar && server.short}
                   </button>
                   <div className="pm-server-body">
                     <button type="button" className="pm-server-name" tabIndex={sharedOpen ? 0 : -1} onClick={() => open(server)}>
@@ -226,6 +278,7 @@ export function ProfileDetails({ app, name, onClose }: { app: AppState; name: st
             </div>
           </div>
         </section>
+      </div>
       </div>
     </div>
   );

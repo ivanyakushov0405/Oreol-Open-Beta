@@ -86,9 +86,6 @@ export function HoldButton({
     >
       <span className="hold-fill" aria-hidden="true" />
       <span className="hold-label">{label}</span>
-      <span className="hold-label on" aria-hidden="true">
-        {label}
-      </span>
     </button>
   );
 }

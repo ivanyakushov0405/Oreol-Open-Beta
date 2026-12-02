@@ -9,6 +9,7 @@ import { openProfile } from '../profile/profile';
 import { getPeerVolume, setPeerVolume, subscribePeerVolume } from '../voice/peerVolume';
 import { DisplayName } from './Nick';
 import { t } from '../../shared/i18n';
+import { api } from '../../shared/api';
 
 // compact: the profile's «Ещё» menu, without the header and the items the profile already shows.
 type Open = { name: string; x: number; y: number; compact?: boolean; inChat?: boolean } | null;
@@ -105,8 +106,9 @@ function UserMenu({
             </span>
           </div>
         )}
-        {!compact && item('copy', t('Копировать юзернейм'), () => void navigator.clipboard?.writeText(handleOf(name)))}
+        {item('copy', t('Копировать юзернейм'), () => void navigator.clipboard?.writeText(handleOf(name)))}
         {!compact && item('user', t('Профиль'), () => openProfile(name, { inChat }))}
+        {self && !compact && app.servers.length > 0 && item('pencil', t('Изменить ник на сервере'), () => app.setNicknameServer(app.server))}
         {!self && (
           <label className="um-volume">
             <span className="um-vol-top">
@@ -126,7 +128,13 @@ function UserMenu({
             />
           </label>
         )}
-        {!self && inChat && item('at', t('Упомянуть'), () => window.dispatchEvent(new CustomEvent(MENTION_EVENT, { detail: name })))}
+        {!self && (inChat || compact) && item('at', t('Упомянуть'), () => window.dispatchEvent(new CustomEvent(MENTION_EVENT, { detail: name })))}
+        {!self && compact && item('user-plus', t('Добавить в друзья'), () => {
+          void api<{ added: boolean }>('/api/friends', { body: { username: name } }).then(
+            ({ added }) => app.notify(added ? t('Пользователь добавлен в друзья') : t('Пользователь уже в друзьях'), 'success'),
+            (err: Error) => app.notify(err.message, 'error'),
+          );
+        })}
         {!self && !compact && item('chats', t('Написать сообщение'), () => app.notify(t('Личные сообщения скоро будут')))}
         {!self && !compact && item('phone', t('Позвонить'), () => app.notify(t('Личные звонки скоро будут')))}
       </div>

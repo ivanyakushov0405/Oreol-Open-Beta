@@ -106,7 +106,10 @@ export function Login({ onLogin }: { onLogin: (user: Me) => void }) {
         <div className="signin-hero">
           <div className="brand-card">
             <HaloMark size={104} />
-            <Wordmark height={60} />
+            <div className="brand-name">
+              <Wordmark height={60} />
+              <span className="brand-beta">Beta</span>
+            </div>
           </div>
           <div className="hero-titles">
             <h1 className={mode === 'login' ? 'on' : ''} aria-hidden={mode !== 'login'}>

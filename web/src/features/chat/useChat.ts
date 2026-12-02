@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, putUser, type PublicUser } from '../../shared/api';
 import { voiceNow } from '../voice/voiceNow';
-import { firstPhotoUrl, previewText, type ChatMessage, type Status } from '../../shared/model';
+import { firstPhotoUrl, previewText, SERVER_DELETED, SERVER_NICKNAME_CHANGED, SERVER_UPDATED, type ChatMessage, type Server, type ServerNicknameChange, type Status } from '../../shared/model';
 
 type ServerEvent =
   | { type: 'unread'; room?: string; message?: ChatMessage | null }
@@ -16,6 +16,9 @@ type ServerEvent =
   | { type: 'presence'; statuses: Record<string, Status> }
   | { type: 'profile'; user: PublicUser }
   | { type: 'voice'; user: string }
+  | { type: 'server'; server: Server }
+  | ({ type: 'server-nickname' } & ServerNicknameChange)
+  | { type: 'server-deleted'; serverId: string }
   | { type: 'pong' };
 
 /**
@@ -191,16 +194,20 @@ export function useChat(room: string | null, user: string) {
         else if (ev.type === 'presence') setStatuses(ev.statuses);
         else if (ev.type === 'profile') putUser(ev.user);
         else if (ev.type === 'voice') window.dispatchEvent(new Event(VOICE_CHANGED));
+        else if (ev.type === 'server') window.dispatchEvent(new CustomEvent<Server>(SERVER_UPDATED, { detail: ev.server }));
+        else if (ev.type === 'server-nickname') window.dispatchEvent(new CustomEvent<ServerNicknameChange>(SERVER_NICKNAME_CHANGED, { detail: ev }));
+        else if (ev.type === 'server-deleted') window.dispatchEvent(new CustomEvent<string>(SERVER_DELETED, { detail: ev.serverId }));
         else if (ev.type === 'unread') {
           window.dispatchEvent(new Event(UNREAD_CHANGED));
           if (ev.room && ev.message) announce(ev.room, ev.message);
         }
       };
-      ws.onclose = () => {
+      ws.onclose = (e) => {
         // An old socket already replaced by a new one (see wake) must not touch state.
         if (wsRef.current !== ws) return;
         setConnected(false);
-        if (closed) return;
+        // Not a member of the room or the channel was deleted: retrying cannot help.
+        if (closed || e.code === 4400 || e.code === 4404) return;
         attempt += 1;
         retry = window.setTimeout(open, Math.min(1000 * attempt, 8000));
       };
@@ -408,6 +415,8 @@ export function useChat(room: string | null, user: string) {
     loadOlder,
     room: loaded,
     synced: synced === room && loaded === room,
+    /** The room's messages are known (live or from the cache): an empty list means an empty chat, not one still loading. */
+    known: stale ? !!early : loaded === room,
     pinned: stale ? (early?.pinned ?? NONE) : pinned,
     reads: stale ? (early?.reads ?? NO_READS) : reads,
     myRead: stale ? Math.max(early?.reads[user] ?? 0, 0) : Math.max(reads[user] ?? 0, floor, sentRead),

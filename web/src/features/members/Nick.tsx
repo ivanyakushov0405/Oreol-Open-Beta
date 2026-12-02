@@ -1,9 +1,13 @@
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { useUser } from '../../shared/api';
 import { nameColor } from '../../shared/model';
 
+export const ServerNicknamesContext = createContext<ReadonlyMap<string, string>>(new Map());
+
 export function useDisplayName(name: string) {
-  return useUser(name)?.displayName || name;
+  const profile = useUser(name);
+  const nicknames = useContext(ServerNicknamesContext);
+  return nicknames.get(name) || profile?.displayName || name;
 }
 
 export function Nick({ name, children }: { name: string; children?: ReactNode }) {

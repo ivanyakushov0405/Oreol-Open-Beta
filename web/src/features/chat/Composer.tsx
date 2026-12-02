@@ -19,7 +19,9 @@ export function Composer({
   allowPhotos = true,
   onError,
   people = [],
+  animateReturn = false,
 }: {
+  animateReturn?: boolean;
   people?: string[];
   placeholder: string;
   onSend: (text: string, photos: number[]) => boolean;
@@ -32,6 +34,7 @@ export function Composer({
   onCancel?: () => void;
   onDraft?: (text: string) => void;
 }) {
+  const [returning] = useState(animateReturn);
   const [text, setText] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const [caret, setCaret] = useState(0);
@@ -314,7 +317,7 @@ export function Composer({
   return (
     <form
       ref={formRef}
-      className="composer"
+      className={returning ? 'composer composer-return' : 'composer'}
       onSubmit={(e) => {
         e.preventDefault();
         submit();
@@ -324,7 +327,7 @@ export function Composer({
         type="button"
         className="round"
         title={allowPhotos ? t('Прикрепить фото, видео или файл') : t('Вложения нельзя добавить при правке')}
-        disabled={disabled || !allowPhotos || photos.length >= MAX_PHOTOS}
+        disabled={!allowPhotos || photos.length >= MAX_PHOTOS}
         onClick={() => fileRef.current?.click()}
       >
         <Icon name="attach" />
@@ -446,7 +449,7 @@ export function Composer({
         />
         <button
           type="button"
-          className="icon-btn"
+          className="icon-btn composer-emoji"
           title={t('Смайлик')}
           disabled={disabled}
           onPointerDown={(e) => e.preventDefault()}

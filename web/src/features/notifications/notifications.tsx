@@ -8,9 +8,9 @@ import { firstPhotoUrl, handleOf, previewText } from '../../shared/model';
 import { Avatar } from '../../shared/ui/Avatar';
 import { mentionsMe } from '../chat/mentions';
 import { dropSpot } from '../chat/MessageList';
-import { chatUnread } from '../chat/unread';
+import { serverUnreadCount } from '../chat/unread';
 import { DisplayName } from '../members/Nick';
-import { isMuted } from './mute';
+import { isMuted, serverMuteKey, useMutedRooms } from './mute';
 import { NEW_MESSAGE, type NewMessage } from '../chat/useChat';
 import { BRAND, t } from '../../shared/i18n';
 
@@ -72,9 +72,8 @@ const MAX = 3;
 
 export function MessageAlerts({ app }: { app: AppState }) {
   const [alerts, setAlerts] = useState<Alert[]>([]);
-  // The open server is counted live from its loaded chats, the others come from the server.
-  const here = chatUnread(app, app.general) + chatUnread(app, app.lobby);
-  useTitleCount(app.servers.reduce((n, s) => n + (s.id === app.serverId ? here : app.serverUnread[s.id]?.count ?? 0), 0));
+  const mutedRooms = useMutedRooms();
+  useTitleCount(app.servers.reduce((n, server) => n + serverUnreadCount(app, server, mutedRooms), 0));
   const seen = useRef(new Set<string>());
   const appRef = useRef(app);
   appRef.current = app;
@@ -92,8 +91,9 @@ export function MessageAlerts({ app }: { app: AppState }) {
       const server = app.servers.find((x) => x.channels.some((c) => c.room === room));
       const channel = server?.channels.find((c) => c.room === room);
       if (!server || !channel) return;
+      if (channel.kind === 'voice' && (app.voice.state !== 'connected' || app.voice.server !== server.id || app.voice.channel !== room)) return;
       const mention = mentionsMe(m.content || '', handleOf(app.name));
-      if (!mention && isMuted(room)) return;
+      if (!mention && (isMuted(room) || isMuted(serverMuteKey(server.id)))) return;
       playSound(mention ? 'mention' : 'message');
       const where = (channel.kind === 'voice' ? t('Чат «{0}»', { 0: channel.name }) : `#${channel.name}`) + ' · ' + server.name;
       const pinned = m.reply && 'content' in m.reply ? (m.reply.content || '').trim() : '';

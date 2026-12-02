@@ -1,11 +1,14 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useUser } from '../../shared/api';
 import { Icon } from '../../shared/icons';
-import { handleOf, nameColor, type Status } from '../../shared/model';
+import { handleOf, nameColor, serverBackground, type Server, type Status } from '../../shared/model';
 import { Avatar, Banner } from '../../shared/ui/Avatar';
 import { Modal } from '../../shared/ui/Modal';
 import { ZoomAvatar } from '../chat/Photos';
 import { dateFormat, t } from '../../shared/i18n';
+import type { AppState } from '../../app/useAppState';
+import { useDisplayName } from './Nick';
+import { ServerNicknameForm } from './ServerNickname';
 
 const sinceFmt = dateFormat({ day: 'numeric', month: 'long', year: 'numeric' });
 /** Parts of the phone sheet that do not drag it: controls and the content panels. Only the sheet's own background drags. */
@@ -34,11 +37,13 @@ function overText(el: HTMLElement, x: number, y: number) {
 }
 
 export function MemberCard({
+  app,
   name,
   me,
   at,
   since,
   serverName,
+  serverOwner,
   onClose,
   onProfile,
   sheet,
@@ -47,22 +52,26 @@ export function MemberCard({
   full,
   status = 'online',
 }: {
+  app: AppState;
   name: string;
   me: boolean;
   status?: Status;
   sheet?: boolean;
-  serverIcon?: { short: string; gradient: string };
+  serverIcon?: Pick<Server, 'short' | 'gradient' | 'avatar'>;
   onCall?: () => void;
-  full?: ReactNode;
+  full?: (nicknameEditor: ReactNode) => ReactNode;
   at: { x: number; y: number };
   since: Date;
   serverName: string;
+  serverOwner?: boolean;
   onClose: () => void;
   onProfile: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const profile = useUser(name);
-  const display = profile?.displayName || name;
+  const display = useDisplayName(name);
+  const canEditNickname = me && app.servers.length > 0;
+  const [editingNickname, setEditingNickname] = useState(false);
   const [pos, setPos] = useState({ left: at.x, top: at.y });
   // Sheet: drag the top up to expand, down to collapse or close.
   const [expanded, setExpandedState] = useState(false);
@@ -91,13 +100,30 @@ export function MemberCard({
   };
   // The drag writes the sheet position straight to the element: a React render per pointer move lagged a frame behind the finger.
   const [dragging, setDragging] = useState(false);
+  const [entering, setEntering] = useState(!!sheet && !!full);
+  const [dismissal, setDismissal] = useState<'swipe' | 'tap' | null>(null);
+  const dismissTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (dismissTimer.current !== null) window.clearTimeout(dismissTimer.current);
+  }, []);
+  const finishDismissal = () => {
+    if (dismissTimer.current !== null) window.clearTimeout(dismissTimer.current);
+    dismissTimer.current = null;
+    onClose();
+  };
+  const dismiss = (how: 'swipe' | 'tap') => {
+    if (!sheet || h0 === null) return onClose();
+    if (dismissTimer.current !== null) return;
+    setEntering(false);
+    setDismissal(how);
+    dismissTimer.current = window.setTimeout(finishDismissal, how === 'swipe' ? 350 : 230);
+  };
   const drag = useRef(0);
   const dragFrom = useRef<number | null>(null);
   /** Travel between the collapsed and the expanded sheet, px; measured when a drag starts. */
   const range = useRef(1);
-  const dragAt = useRef(0);
-  // With the full profile the sheet morphs between two layers as it opens; --sheet-p is how far it is open.
-  const staged = !!sheet && !!full && h0 !== null;
+  const lastMotion = useRef({ y: 0, at: 0, velocity: 0 });
+  const staged = !!sheet && !!full;
   const noteKey = `oreol.note.${name}`;
   const [note, setNote] = useState(() => {
     try {
@@ -124,7 +150,7 @@ export function MemberCard({
       // A mouse press on free space would otherwise start a text selection.
       if (e.pointerType === 'mouse') e.preventDefault();
       dragFrom.current = e.clientY;
-      dragAt.current = e.timeStamp;
+      lastMotion.current = { y: e.clientY, at: e.timeStamp, velocity: 0 };
       if (ref.current && h0 !== null) range.current = Math.max(1, ref.current.offsetHeight - h0);
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     },
@@ -138,49 +164,61 @@ export function MemberCard({
         return;
       }
       drag.current = e.clientY - dragFrom.current;
+      const sample = lastMotion.current;
+      const delta = e.clientY - sample.y;
+      if (Math.abs(delta) >= 4) {
+        lastMotion.current = { y: e.clientY, at: e.timeStamp, velocity: delta / Math.max(1, e.timeStamp - sample.at) };
+      }
       if (drag.current && !dragging) setDragging(true);
       place(drag.current);
     },
     onPointerUp: (e: React.PointerEvent) => {
       if (dragFrom.current === null) return;
       const dy = drag.current;
-      const v = dy / Math.max(1, e.timeStamp - dragAt.current);
+      const { at, velocity } = lastMotion.current;
       dragFrom.current = null;
       drag.current = 0;
       setDragging(false);
-      place(0);
-      const far = range.current * 0.25;
       if (Math.abs(dy) < 6) {
         if (tapToggles.current) setExpanded((x) => !x);
+        return;
       }
-      else if (!expanded && (dy < -far || (dy < -30 && v < -0.5))) setExpanded(true);
-      else if (expanded && (dy > far || (dy > 30 && v > 0.5))) setExpanded(false);
-      else if (!expanded && dy > 60) onClose();
-      // Released short of a threshold the sheet slides back, and onTransitionEnd drops a mounted full profile.
+      if (!expanded && dy > 60 && velocity >= 0) return dismiss('swipe');
+      const progress = sheetProgress(dy);
+      const threshold = .5 + .12 * Math.sign(velocity);
+      const flick = e.timeStamp - at < 100 && Math.abs(velocity) > .5 && Math.abs(dy) > 30;
+      setExpanded(flick ? velocity < 0 : progress >= threshold);
     },
     onPointerCancel: () => {
       dragFrom.current = null;
       drag.current = 0;
       setDragging(false);
-      place(0);
     },
   };
+  function sheetProgress(dy: number) {
+    return expRef.current ? Math.max(0, 1 - Math.max(0, dy) / range.current) : Math.min(1, Math.max(0, -dy / range.current));
+  }
+
   // Rest position for the current state; a drag moves the sheet by dy from it.
   function place(dy: number) {
     const el = ref.current;
     if (!el || !sheet) return;
+    if (dismissal) {
+      // The collapsed scale also scales translateY, so a 100% offset leaves its top edge visible.
+      el.style.setProperty('--sheet-y', 'calc(100% / .96 + 14px)');
+      return;
+    }
     if (h0 === null) {
       el.style.transform = dy > 0 ? `translateY(${dy}px)` : '';
       return;
     }
     const open = expRef.current;
     el.style.setProperty('--sheet-y', open ? `${Math.max(0, dy)}px` : `max(0px, calc(100% - ${h0}px + ${dy}px))`);
-    el.style.setProperty(
-      '--sheet-p',
-      String(open ? Math.max(0, 1 - Math.max(0, dy) / range.current) : Math.min(1, Math.max(0, -dy / range.current))),
-    );
+    const progress = sheetProgress(dy);
+    el.style.setProperty('--sheet-p', String(progress));
+    el.style.setProperty('--sheet-label', progress < .5 ? '0' : '1');
   }
-  useLayoutEffect(() => place(drag.current), [sheet, h0, expanded]);
+  useLayoutEffect(() => place(drag.current), [sheet, h0, expanded, dragging, dismissal]);
   useLayoutEffect(() => {
     const h = ref.current?.offsetHeight ?? 409;
     setPos({
@@ -189,15 +227,32 @@ export function MemberCard({
     });
   }, [at.x, at.y]);
   const sinceText = sinceFmt.format(since).replace(t(' г.'), '');
+  const NickHeading = sheet ? 'h2' : 'h3';
+  const nicknameEditor = canEditNickname && editingNickname ? (
+    <ServerNicknameForm key={app.serverId} app={app} serverId={app.serverId} inline
+      initial={app.serverNicknames.get(name)}
+      onClose={() => setEditingNickname(false)} />
+  ) : (
+    <div className="mc-nickname-label">
+      <NickHeading>{display}</NickHeading>
+      {canEditNickname && !expanded && (
+        <button type="button" className="icon-btn mc-nickname-edit"
+          title={t('Изменить ник на сервере')} aria-label={t('Изменить ник на сервере')} onClick={() => setEditingNickname(true)}>
+          <Icon name="pencil" size={15} />
+        </button>
+      )}
+    </div>
+  );
+  const nicknameRow = <div className="mc-nickname-row" style={{ color: nameColor(name) }}>{nicknameEditor}</div>;
   const body = (
     <div className={'body' + (back && !staged ? ' from-full' : '')}>
       <ZoomAvatar className="mc-avatar" url={profile?.avatar}>
         <Avatar name={name} size={72} status={status} />
       </ZoomAvatar>
       <div className="mc-identity">
-        <h3 style={{ color: nameColor(name) }}>{display}</h3>
+        {nicknameRow}
         <span className="mc-handle">
-          {display} · {handleOf(name)}
+          {profile?.displayName || name} · {handleOf(name)}
         </span>
       </div>
       {sheet && extras && !full && !me && (
@@ -212,6 +267,7 @@ export function MemberCard({
         <section>
           <div className="mc-over">{t('Роли')}</div>
           <div className="mc-roles">
+            {serverOwner && <span className="mc-role owner-role">{t('Владелец')}</span>}
             <span className="mc-role">
               <i style={{ background: 'var(--role-everyone, #5c7590)' }} />
               @everyone
@@ -229,8 +285,8 @@ export function MemberCard({
             <section>
               <div className="mc-over">{t('Общие серверы: 1')}</div>
               <div className="mc-server">
-                <span className="mc-server-ico" style={{ background: serverIcon?.gradient }}>
-                  {serverIcon?.short}
+                <span className="mc-server-ico" style={{ background: serverIcon && serverBackground(serverIcon) }}>
+                  {!serverIcon?.avatar && serverIcon?.short}
                 </span>
                 <span>
                   <b>{serverName}</b>
@@ -265,10 +321,10 @@ export function MemberCard({
     </div>
   );
   return (
-    <Modal onClose={onClose}>
+    <Modal onClose={() => dismiss('tap')}>
       <div
-        className="popover-backdrop"
-        onClick={onClose}
+        className={'popover-backdrop' + (sheet ? ' member-sheet-backdrop' : '') + (staged && entering ? ' entering' : '') + (dismissal ? ` dismiss-${dismissal}` : '')}
+        onClick={() => dismiss('tap')}
         onContextMenu={(e) => {
           // Right click outside the card: close it and pass the click to whatever is under the cursor (e.g. the user menu).
           e.preventDefault();
@@ -280,7 +336,7 @@ export function MemberCard({
         }}
       />
       <div
-        className={'member-card' + (sheet ? ' sheet' : '') + (staged ? ' staged' : '') + (staged && expanded ? ' open' : '') + (sheet && expanded ? ' expanded' : '') + (dragging ? ' dragging' : '')}
+        className={'member-card' + (sheet ? ' sheet' : '') + (staged ? ' staged' : '') + (staged && entering ? ' entering' : '') + (staged && expanded ? ' open' : '') + (sheet && expanded ? ' expanded' : '') + (dragging ? ' dragging' : '') + (dismissal ? ` dismiss-${dismissal}` : '')}
         ref={ref}
         style={
           sheet
@@ -293,7 +349,11 @@ export function MemberCard({
             : pos
         }
         onTransitionEnd={(e) => {
+          if (dismissal && e.target === e.currentTarget && e.propertyName === 'transform') return finishDismissal();
           if (sheet && e.target === e.currentTarget && (e.propertyName === 'transform' || e.propertyName === 'height') && !expanded) setExtras(false);
+        }}
+        onAnimationEnd={(e) => {
+          if (e.target === e.currentTarget && e.animationName === 'sheet-enter') setEntering(false);
         }}
         role="dialog"
         aria-label={t('Профиль {0}', { 0: name })}
@@ -306,14 +366,9 @@ export function MemberCard({
         )}
         <Banner name={name} />
         {staged ? (
-          // Own key: the plain card is replaced, not turned into the stack, or its layers start from the card's styles and fade.
-          <div className="mc-stack" key="stack">
-            {body}
-            {/* Mounted from the start: a layer mounted already open would appear without its transition. */}
-            <div className="mc-full">{full}</div>
-          </div>
+          <div className="mc-full">{full?.(nicknameRow)}</div>
         ) : sheet && extras && full ? (
-          <div className="mc-full">{full}</div>
+          <div className="mc-full">{full(nicknameRow)}</div>
         ) : (
           body
         )}

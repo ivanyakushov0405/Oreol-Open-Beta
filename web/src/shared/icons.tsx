@@ -6,8 +6,12 @@ const S = 'stroke="currentColor" stroke-width="1.6" stroke-linecap="round" strok
 const F = 'fill="currentColor"';
 
 export const ICONS: Record<string, string> = {
+  grip: `<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>`,
+  refresh: `<path d="M20 11a8 8 0 1 0-1.8 6M20 5v6h-6" ${S}/>`,
+  lock: `<rect x="5.5" y="10" width="13" height="10" rx="2.5" ${S}/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2" ${S}/>`,
+  'broken-torus': `<g transform="rotate(-24 12 12)" ${F}><path d="M20.5 11.6C20.5 8.2 16.2 5.5 11 5.5S1.5 8.2 1.5 11.6 5.8 17.7 11 17.7l2-.2-1.1-1 .8-.8-1.4-.9c-3.4.1-6.1-1.3-6.1-3.2 0-1.8 2.6-3.2 5.8-3.2s5.8 1.4 5.8 3.2l1.1-.6.9.8.7-.6Z"/><path transform="translate(18.5 15.5) scale(.84) translate(-18.5 -15.5)" d="m22 13.3-1.1.2-.7-.7-.8.5-1.2-.3c-.3 1.2-1.5 2.2-3.2 2.8l.8.9-.4.9 1 .8c2.9-1 4.9-2.7 5.6-5.1Z"/><path transform="translate(12.5 20) scale(.84) translate(-12.5 -20)" d="m13.4 18.4.9 1-.4.8 1 .7c-1.7.4-3.2.4-4.7.2l.8-1-.3-.8Z"/><path d="m18.7 19.1 1.1-.4.7.3c-.4 1.1-1.1 1.9-2.3 2.5l-.7-.6.4-.7-.3-.6Z"/></g>`,
+  camera: `<path d="M4 8H7L9 5H15L17 8H20A1 1 0 0 1 21 9V18A1 1 0 0 1 20 19H4A1 1 0 0 1 3 18V9A1 1 0 0 1 4 8Z" ${S}/><circle cx="12" cy="13" r="3" ${S}/>`,
   globe: `<circle cx="12" cy="12" r="8.5" ${S}/><path d="M3.5 12H20.5" ${S}/><path class="meridian" d="M12 3.5A3.25 8.5 0 0 1 12 20.5A3.25 8.5 0 0 1 12 3.5Z" ${S}/><g class="mg">${[-157.5, -112.5, -67.5, -22.5, 22.5, 67.5, 112.5, 157.5].map((a) => `<path class="m" opacity="0" style="--lon0:${a}deg" d="M12 3.5A8.5 8.5 0 0 1 12 20.5" ${S}/>`).join('')}</g>`,
-  'speaker-off': `<path d="M3.5 9.25C3.5 8.56 4.06 8 4.75 8H7.4L11.2 4.7C11.85 4.14 12.85 4.6 12.85 5.45V18.55C12.85 19.4 11.85 19.86 11.2 19.3L7.4 16H4.75C4.06 16 3.5 15.44 3.5 14.75Z" ${F}/><path d="M16 9.5L21 14.5M21 9.5L16 14.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
   check: `<path d="M5 12.5L10 17.5L19 7" ${S}/>`,
   'check-double': `<path d="M2.5 12.5L7 17L15.5 7.5" ${S}/><path d="M11.5 16L12.5 17L21 7.5" ${S}/>`,
   'reply-fill': `<path d="M10 9V5.5L3 12L10 18.5V14.9C15 14.9 18.5 16.5 21 20C20 15 17 10 10 9Z" ${F}/>`,
@@ -54,6 +58,7 @@ export const ICONS: Record<string, string> = {
   'pin-fill': `<path d="M9 4H15L14 9L17 12V14H7V12L10 9L9 4Z" ${F} ${S}/><path d="M12 14V20" ${S}/>`,
   logout: `<path d="M14 4H18C18.53 4 19.04 4.21 19.41 4.59C19.79 4.96 20 5.47 20 6V18C20 18.53 19.79 19.04 19.41 19.41C19.04 19.79 18.53 20 18 20H14" ${S}/><path d="M10 8L6 12L10 16" ${S}/><path d="M6 12H16" ${S}/>`,
   trash: `<path d="M4 7H20" ${S}/><path d="M9 7V4.5H15V7" ${S}/><path d="M6.5 7L7.5 19.5H16.5L17.5 7" ${S}/>`,
+  gear: `<path d="M10 3.5H14L14.6 6.1L16.3 7.1L18.9 6.3L20.9 9.7L19 11.6V12.4L20.9 14.3L18.9 17.7L16.3 16.9L14.6 17.9L14 20.5H10L9.4 17.9L7.7 16.9L5.1 17.7L3.1 14.3L5 12.4V11.6L3.1 9.7L5.1 6.3L7.7 7.1L9.4 6.1Z" ${S}/><circle cx="12" cy="12" r="3" ${S}/>`,
   flag: `<path d="M5 21V4" ${S}/><path d="M5 4H16L14 8L16 12H5" ${S}/>`,
   block: `<circle cx="12" cy="12" r="8.5" ${S}/><path d="M6 6L18 18" ${S}/>`,
   copy: `<rect x="8" y="8" width="12" height="12" rx="2" ${S}/><path d="M16 8V6C16 5.47 15.79 4.96 15.41 4.59C15.04 4.21 14.53 4 14 4H6C5.47 4 4.96 4.21 4.59 4.59C4.21 4.96 4 5.47 4 6V14C4 14.53 4.21 15.04 4.59 15.41C4.96 15.79 5.47 16 6 16H8" ${S}/>`,

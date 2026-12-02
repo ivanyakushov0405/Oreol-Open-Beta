@@ -11,6 +11,7 @@ import { easing, scrollEase, stopEase } from '../../shared/scroll';
 import { useEdgeSpring } from '../../shared/ui/edgeSpring';
 import { openProfile } from '../profile/profile';
 import { LinkPreview } from './LinkPreview';
+import { invitePreviewPath } from '../servers/inviteLink';
 import { firstLink, LONG_PRESS_MS, mentionsMe, withMentions } from './mentions';
 import { FileList, PhotoGrid, PhotoViewer, photosWidth } from './Photos';
 import { dateFormat, lang, t } from '../../shared/i18n';
@@ -51,6 +52,7 @@ export interface MessageActions {
   /** My read mark: messages after it, from others, count on the scroll-down button. */
   myRead?: number;
   newAfter?: number;
+  newClosing?: boolean;
   /** The messages are fresh from the server (not a cache or the previous room): only then the first screen is placed. */
   ready?: boolean;
   more?: boolean;
@@ -59,7 +61,7 @@ export interface MessageActions {
 }
 
 // lang is passed only so the memoized list re-renders on a language switch
-type ListProps = { messages: ChatMessage[]; me: string; empty: ReactNode; room?: string; lang?: string } & MessageActions;
+type ListProps = { messages: ChatMessage[]; me: string; empty: ReactNode; room?: string; lang?: string; sent?: { room: string }; onResult?: (id: ChatMessage['id']) => void; searchQuery?: string } & MessageActions;
 
 /**
  * Messages rendered at once and added per step when scrolled to the top. The rest of loaded history stays
@@ -97,7 +99,7 @@ export function dropSpot(room: string) {
   setSpot(room, null);
 }
 /** How far above the top of the input a message has to come to count as read, px. */
-const READ_GAP = 12;
+const READ_EDGE_TOLERANCE = 2;
 /** Pages of older history loaded at most to find a saved spot after a reload. */
 const SEEK_PAGES = 8;
 const SKELETON_ROWS = ['58%', '42%', '66%', '36%', '52%', '62%', '40%', '48%'];
@@ -184,6 +186,7 @@ function MessageListImpl({
   readUpTo = 0,
   myRead,
   newAfter = 0,
+  newClosing = false,
   ready = true,
   onView,
   onSeen,
@@ -192,6 +195,9 @@ function MessageListImpl({
   more,
   loadingOlder,
   onOlder,
+  sent,
+  onResult,
+  searchQuery,
 }: ListProps) {
   const ref = useRef<HTMLDivElement>(null);
   // Rendered window of loaded history, from id floor to id ceil (null: up to the newest).
@@ -207,9 +213,12 @@ function MessageListImpl({
   // After a reload the saved row may be older than the first page: older pages load until it is there.
   const sought = useRef<{ room: string; pages: number }>({ room: '', pages: 0 });
   if (sought.current.room !== room) sought.current = { room, pages: 0 };
+  const firstNew = newAfter !== 0 ? all.findIndex((m) => !m.sys && m.user !== me && Number(m.id) > newAfter) : -1;
   const spotId = Number(spots.get(room)?.id) || 0;
+  const unreadBeforeWindow = !cur && firstNew >= 0 && Number(all[0]?.id) > newAfter;
   const seeking =
-    ready && spotId > 0 && spotAt < 0 && !!more && all.length > 0 && Number(all[0].id) > spotId && sought.current.pages < SEEK_PAGES;
+    ready && !!more && (unreadBeforeWindow ||
+      (firstNew < 0 && spotId > 0 && spotAt < 0 && Number(all[0]?.id) > spotId)) && sought.current.pages < SEEK_PAGES;
   useEffect(() => {
     if (!seeking || loadingOlder) return;
     sought.current.pages++;
@@ -246,10 +255,9 @@ function MessageListImpl({
     setWin({ room, floor: idAt(list, a), ceil: b >= list.length ? null : idAt(list, b - 1) });
   };
   // Unread messages older than the default window: start the window a little above the first of them.
-  const firstNew = newAfter > 0 ? all.findIndex((m) => !m.sys && m.user !== me && Number(m.id) > newAfter) : -1;
   useEffect(() => {
     if (cur || !all.length || !ready || seeking) return;
-    const atSpot = spotAt >= 0 && spotAt < all.length - WINDOW;
+    const atSpot = firstNew < 0 && spotAt >= 0 && spotAt < all.length - WINDOW;
     const from = atSpot
       ? Math.max(0, spotAt - 10)
       : firstNew >= 0 && firstNew < all.length - WINDOW
@@ -271,11 +279,12 @@ function MessageListImpl({
     const box = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
     const top = box.top + parseFloat(cs.paddingTop || '0');
-    const bottom = box.bottom - parseFloat(cs.paddingBottom || '0');
+    const field = el.parentElement?.querySelector<HTMLElement>(':scope > .composer .field');
+    const bottom = Math.min(box.bottom, field?.getBoundingClientRect().top ?? box.bottom - parseFloat(cs.paddingBottom || '0'));
     const shift = line.getBoundingClientRect().top + line.offsetHeight / 2 - (top + bottom) / 2;
     const max = rest(el);
     el.scrollTop = Math.min(max, el.scrollTop + shift);
-    stick.current = el.scrollTop >= max - 1;
+    stick.current = false;
     return true;
   };
   /** The row at the top of the viewport and its offset: after the window changes it is put back in place. */
@@ -499,7 +508,7 @@ function MessageListImpl({
     const { all: list, firstIdx: a, endIdx: b } = winRef.current;
     const other = (m: ChatMessage) => (!m.sys || m.sys === 'pin') && m.user !== me;
     // Where the "New" line is (the first message after it), else the first unread message.
-    let i = newAfter > 0 ? list.findIndex((m) => Number(m.id) > newAfter && !m.sys && m.user !== me) : -1;
+    let i = newAfter !== 0 ? list.findIndex((m) => Number(m.id) > newAfter && !m.sys && m.user !== me) : -1;
     if (i < 0) i = list.findIndex((m) => Number(m.id) > myRead && other(m));
     if (i < 0) return false;
     const id = String(list[i].id);
@@ -597,16 +606,16 @@ function MessageListImpl({
       const bottom = box.bottom - parseFloat(cs.paddingBottom || '0');
       // not before the first screen is placed: it may flash at the end and would mark everything read
       if (onSeenRef.current && placed.current === room && box.height > 0) {
-        // Read once the bottom of a message is a little above the top of the input (not just touching it).
-        // A message taller than the space counts once it fills it from the top. Rows render oldest first.
+        // Read visible rows up to the composer edge, allowing fractional layout and scroll rounding.
         const field = el.parentElement?.querySelector<HTMLElement>(':scope > .composer .field');
-        const cut = (field ? field.getBoundingClientRect().top : bottom) - READ_GAP;
+        const cut = Math.min(field?.getBoundingClientRect().top ?? bottom, box.bottom);
         const rows = el.querySelectorAll<HTMLElement>(':scope > [data-mid]');
         for (let i = rows.length - 1; i >= 0; i--) {
           const r = rows[i].getBoundingClientRect();
           const id = Number(rows[i].dataset.mid);
-          if ((r.bottom > cut && r.top > top) || !Number.isFinite(id)) continue;
-          if (r.bottom > top) onSeenRef.current(id);
+          if (!Number.isFinite(id) || r.top >= cut || r.bottom <= top) continue;
+          if (r.bottom > cut + READ_EDGE_TOLERANCE && (r.top > top + READ_EDGE_TOLERANCE || r.height <= cut - top)) continue;
+          onSeenRef.current(id);
           break;
         }
       }
@@ -641,12 +650,23 @@ function MessageListImpl({
   // the floating day label holds text: read it again in the new language
   useEffect(() => report(), [shownLang]); // eslint-disable-line react-hooks/exhaustive-deps
   // The badge counts what came in below in this room only.
+  const lastSent = useRef(sent);
   useLayoutEffect(() => {
     setUnread(0);
     lastSeen.current = 0;
   }, [room]);
   useLayoutEffect(() => {
     const el = ref.current;
+    if (sent && sent !== lastSent.current) {
+      lastSent.current = sent;
+      if (el) stopEase(el);
+      motion.current.v = 0;
+      anchor.current = centering.current = holding.current = null;
+      dropSpot(room);
+      stick.current = true;
+      setAway(false);
+      if (endIdx < all.length) setRange(Math.max(0, all.length - WINDOW), all.length);
+    }
     // A deleted message collapses from its real height (see @keyframes msg-out).
     el?.querySelectorAll<HTMLElement>('.msg-out:not([style*="--h"])').forEach((n) => n.style.setProperty('--h', `${n.offsetHeight}px`));
     const last = all.length ? Number(all[all.length - 1].id) || 0 : 0;
@@ -680,13 +700,14 @@ function MessageListImpl({
     }
     if (el && placed.current !== room && messages.length) {
       // Cached rows, before the fresh ones arrive, sit at the same spot too: left at the top, the start of the chat flashed.
-      const at = placeFirst(el);
+      const centered = !!cur && firstNew >= 0 && centerNew(el);
+      const at = !centered && placeFirst(el);
       // shown once it stands where it was left, or for good once placed
       if (at || cur) el.removeAttribute('data-wait');
       if (cur) {
         placed.current = room;
         holding.current = at ? room : null;
-        centering.current = !at && centerNew(el) ? room : null;
+        centering.current = centered ? room : null;
       }
     } else if (el && centering.current === room) centerNew(el);
     else if (el && holding.current === room) toSpot(el);
@@ -700,7 +721,7 @@ function MessageListImpl({
     paintGrad(true);
     // Also once the row window is ready: a list mounted with messages already loaded (a chat reopened on the phone)
     // gets it a render later, and without this its first screen was never placed and nothing was marked read.
-  }, [messages, !!cur]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [messages, !!cur, sent, room, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   // A history page arrived while the list is still at the top: show the next part right away.
   useEffect(() => {
     const el = ref.current;
@@ -712,9 +733,11 @@ function MessageListImpl({
     const el = ref.current;
     if (!el) return;
     let settle = 0;
+    let frame = 0;
     const full = () => {
       sizeHead(el);
       if (holding.current === roomRef.current) toSpot(el);
+      else if (centering.current === roomRef.current) centerNew(el);
       if (stick.current) el.scrollTop = rest(el);
       report();
       paintGrad(true);
@@ -730,18 +753,44 @@ function MessageListImpl({
       }
       full();
     };
-    const ro = new ResizeObserver(pin);
+    // History insertion and row resize can report the same layout in one frame.
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        pin();
+      });
+    };
+    const ro = new ResizeObserver(schedule);
     ro.observe(el);
+    let composer: Element | null = null;
+    const observeComposer = () => {
+      const next = el.parentElement?.querySelector(':scope > .composer') ?? null;
+      if (next === composer) return;
+      if (composer) ro.unobserve(composer);
+      composer = next;
+      if (composer) ro.observe(composer);
+    };
+    observeComposer();
     Array.from(el.children).forEach((c) => ro.observe(c));
     const mo = new MutationObserver((list) => {
       list.forEach((m) => m.addedNodes.forEach((n) => n instanceof Element && ro.observe(n)));
-      pin();
+      schedule();
     });
     mo.observe(el, { childList: true });
+    const composerObserver = new MutationObserver(observeComposer);
+    if (el.parentElement) composerObserver.observe(el.parentElement, { childList: true });
+    const surface = el.closest('.m-slide, .main, .side-chat');
+    surface?.addEventListener('animationend', schedule);
+    document.addEventListener('visibilitychange', schedule);
     return () => {
       window.clearTimeout(settle);
+      cancelAnimationFrame(frame);
       ro.disconnect();
       mo.disconnect();
+      composerObserver.disconnect();
+      surface?.removeEventListener('animationend', schedule);
+      document.removeEventListener('visibilitychange', schedule);
     };
   }, []);
 
@@ -935,11 +984,11 @@ function MessageListImpl({
   // Messages one person sends in a row form a group: the name only on the first, avatar and tail only on the
   // last. A new day, the "new" line or a long pause starts a new group.
   const groupBreak =
-    newAfter > 0 ? messages.findIndex((m) => !m.sys && m.user !== me && Number(m.id) > newAfter) : -1;
-  const joins = (i: number) => {
+    newAfter !== 0 ? messages.findIndex((m) => !m.sys && m.user !== me && Number(m.id) > newAfter) : -1;
+  const joins = (i: number, acrossDivider = false) => {
     const a = messages[i - 1];
     const b = messages[i];
-    if (!a || !b || a.sys || b.sys || a.user !== b.user || i === groupBreak) return false;
+    if (!a || !b || a.sys || b.sys || a.user !== b.user || (!acrossDivider && i === groupBreak)) return false;
     const ta = a.ts ? new Date(a.ts) : null;
     const tb = b.ts ? new Date(b.ts) : null;
     if (!ta || !tb || ta.toDateString() !== tb.toDateString()) return false;
@@ -956,10 +1005,10 @@ function MessageListImpl({
         </div>,
       );
     }
-    if (newAfter > 0 && !newPlaced && !m.sys && m.user !== me && Number(m.id) > newAfter) {
+    if (newAfter !== 0 && !newPlaced && !m.sys && m.user !== me && Number(m.id) > newAfter) {
       newPlaced = true;
       items.push(
-        <div className="new-line" key="new-line" role="separator" aria-label={t('Новые сообщения')}>
+        <div className={'new-line' + (newClosing ? ' closing' + (joins(i, true) ? ' joining' : '') : '')} key="new-line" role="separator" aria-label={t('Новые сообщения')}>
           <span>{t('Новое')}</span>
         </div>,
       );
@@ -1006,6 +1055,7 @@ function MessageListImpl({
       return;
     }
     const mine = m.user === me;
+    const link = m.content ? firstLink(m.content) : null;
     const isSel = !!selected?.has(String(m.id));
     const read = mine && Number(m.id) <= readUpTo;
     const edited = m.edited ? (
@@ -1026,9 +1076,15 @@ function MessageListImpl({
         key={m.id}
         data-mid={m.id}
         data-pin={m.pinned ? '' : undefined}
+        data-search-result={onResult ? '' : undefined}
+        tabIndex={onResult ? 0 : undefined}
+        onKeyDown={onResult ? (e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onResult(m.id); }
+        } : undefined}
         {...pressProps(m)}
-        onClick={() => {
+        onClick={(e) => {
           if (selecting) onToggle?.(m);
+          else if (!(e.target as Element).closest('a, button, video')) onResult?.(m.id);
         }}
       >
         {selecting && <span className={'msg-check' + (isSel ? ' on' : '')}>{isSel && <Icon name="check" size={14} />}</span>}
@@ -1046,6 +1102,7 @@ function MessageListImpl({
           className={'bubble' + (media.length ? ' has-photos' : '')}
           style={media.length ? { width: photosWidth(media) + 10 } : undefined}
         >
+          <span className="bubble-jump-ring" aria-hidden="true" />
           <div className="meta">
             {!mine && (
               <span className="msg-nick" role="button" tabIndex={0} {...userMenuProps(m.user)} onClick={(e) => (e.stopPropagation(), !selecting && openProfile(m.user, { inChat: true }))}>
@@ -1108,8 +1165,8 @@ function MessageListImpl({
           )}
           {!!media.length && <PhotoGrid photos={media} onOpen={selecting ? undefined : (i) => setViewer({ photos: media, i })} />}
           {!!docs.length && <FileList files={docs} selecting={!!selecting} />}
-          {!!m.content && <div className="text">{withMentions(m.content, myTag)}</div>}
-          {!!m.content && !m.attachments?.length && firstLink(m.content) && <LinkPreview url={firstLink(m.content)!} />}
+          {!!m.content && <div className="text">{withMentions(m.content, myTag, searchQuery)}</div>}
+          {link && (!m.attachments?.length || invitePreviewPath(link)) && <LinkPreview url={link} />}
           {!!m.reactions?.length && (
             <div className="reactions">
               {m.reactions.map((r) => (
@@ -1158,8 +1215,12 @@ function MessageListImpl({
         else mo.v = 0;
         mo.top = el.scrollTop;
         mo.t = now;
-        const gap = rest(el) - el.scrollTop;
-        stick.current = gap < 80 && below === 0;
+        const end = rest(el);
+        if (stick.current && below === 0 && !mo.touch && prevTop.current && el.scrollHeight > prevTop.current.h) {
+          el.scrollTop = end;
+        }
+        const gap = end - el.scrollTop;
+        stick.current = centering.current !== room && gap < 80 && below === 0;
         setAway(gap > 240 || below > 0);
         if (stick.current) {
           setUnread(0);

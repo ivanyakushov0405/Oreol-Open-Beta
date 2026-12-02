@@ -1,13 +1,14 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import type { AppState } from '../../app/useAppState';
 import { api, ApiError, type Me } from '../../shared/api';
 import { Icon, StrikeIcon } from '../../shared/icons';
 import { handleOf } from '../../shared/model';
 import { Avatar, Banner } from '../../shared/ui/Avatar';
+import { Dialog } from '../../shared/ui/Dialog';
 import { HoldButton } from '../../shared/ui/HoldButton';
 import { STATUS_ITEMS } from '../account/AccountMenu';
 import { pressIcon } from './SettingsScreen';
+import { springPress } from '../../shared/ui/press';
 import { t } from '../../shared/i18n';
 
 function maskEmail(email: string) {
@@ -36,27 +37,6 @@ function phoneInput(raw: string) {
 
 function errText(e: unknown, fallback: string) {
   return e instanceof Error && e.message ? e.message : fallback;
-}
-
-/** Dialog over settings: Escape closes only the dialog, not the whole settings screen. */
-function Dialog({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
-  return createPortal(
-    <div
-      className="dialog-backdrop"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          onClose();
-        }
-      }}
-    >
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={title}>
-        <h3>{title}</h3>
-        {children}
-      </div>
-    </div>,
-    document.body,
-  );
 }
 
 function PasswordDialog({ app, onClose }: { app: AppState; onClose: () => void }) {
@@ -209,6 +189,7 @@ function StatusPicker({ app }: { app: AppState }) {
           className={'status-chip' + (app.status === s.id ? ' on' : '')}
           onClick={(e) => {
             pressIcon(e.currentTarget);
+            springPress(e.currentTarget);
             app.setStatus(s.id);
           }}
         >

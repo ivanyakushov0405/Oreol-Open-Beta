@@ -62,7 +62,8 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
     if (!el) return;
     /** What a move writes to, found once when the gesture starts: queries (some with :has) and rect reads on every move cost frames. */
     type Parts = { w: number; head: HTMLElement | null; under: HTMLElement[]; boxes: HTMLElement[]; cards: HTMLElement[]; body: HTMLElement[]; panels: HTMLElement[] };
-    type S = { id: number; x: number; y: number; t: number; kind: 'back' | 'tab'; node: HTMLElement; active: boolean; dx: number; parts?: Parts };
+    /** trail: recent finger positions (x, time) for the speed at release. */
+    type S = { id: number; x: number; y: number; t: number; kind: 'back' | 'tab'; node: HTMLElement; active: boolean; dx: number; parts?: Parts; trail: [number, number][] };
     let s: S | null = null;
     let swallowClick = false;
     /** Frost over the lower screen during a back swipe: right under the upper one, at its level, clearing as it moves. */
@@ -142,6 +143,7 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
       for (const u of el.querySelectorAll<HTMLElement>(UNDER)) u.style.removeProperty('transition');
       delete el.dataset.swipe;
       delete el.dataset.swiped;
+      el.style.removeProperty('--out-t');
       veilOff();
     };
     const topSlide = () => {
@@ -170,16 +172,20 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
       const slide = topSlide();
       if (slide) {
         if (!slide.contains(t)) return;
-        s = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, kind: 'back', node: slide, active: false, dx: 0 };
+        s = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, kind: 'back', node: slide, active: false, dx: 0, trail: [] };
         return;
       }
       const screen = t.closest<HTMLElement>('.m-stage > .m-under:not(.tabbar)');
       if (!screen || screen.parentElement !== el) return;
-      s = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, kind: 'tab', node: screen, active: false, dx: 0 };
+      s = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, kind: 'tab', node: screen, active: false, dx: 0, trail: [] };
     };
 
     const move = (e: PointerEvent) => {
       if (!s || e.pointerId !== s.id) return;
+      if (!s.active && (document.documentElement.classList.contains('ch-grabbing') || el.querySelector('[data-rail-dragging]'))) {
+        s = null;
+        return;
+      }
       const dx = e.clientX - s.x;
       const dy = e.clientY - s.y;
       if (!s.active) {
@@ -227,8 +233,18 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
       const w = P.w;
       let x = e.clientX - s.x;
       if (s.kind === 'back') x = Math.max(0, x);
+      s.trail.push([x, e.timeStamp]);
+      if (s.trail.length > 8) s.trail.shift();
       if (x === s.dx) return;
       if (s.kind === 'back') {
+        // React mounts the tab underneath after onPeek; bind it once it exists.
+        if (!P.boxes.length) {
+          const mounted = boxesUnder();
+          if (mounted.length) {
+            P.boxes = mounted;
+            P.under = underEls();
+          }
+        }
         s.node.style.transform = `translateX(${x}px)`;
         if (P.head) P.head.style.transform = `translateX(${-x}px)`;
         const p = Math.min(1, x / w);
@@ -260,6 +276,10 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
       };
       const w = el.clientWidth || 1;
       const v = cur.dx / Math.max(1, e.timeStamp - cur.t);
+      // Speed over the last ~80 ms, px/ms: the average over the whole gesture misses a slow drag ending in a flick.
+      const recent = cur.trail.filter(([, t]) => e.timeStamp - t < 80);
+      const [x0, t0] = recent[0] ?? [cur.dx, e.timeStamp];
+      const vEnd = recent.length > 1 ? (cur.dx - x0) / Math.max(1, e.timeStamp - t0) : 0;
       const n = cur.node;
       if (cur.kind === 'back') {
         const head = n.querySelector<HTMLElement>(':scope > .m-head');
@@ -267,12 +287,16 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
         n.dataset.settled = '';
         delete el.dataset.swipe;
         delete n.dataset.swiping;
-        const go = !cancelled && (cur.dx > w * 0.35 || (v > 0.45 && cur.dx > 40));
+        const go = !cancelled && (cur.dx > w * 0.35 || (Math.max(v, vEnd) > 0.45 && cur.dx > 40));
         if (go) {
-          // Slides further from where it was released (see @keyframes m-slide-out).
+          // Slides further from where it was released (see @keyframes m-slide-out) at the finger's speed, without
+          // stopping first: linear, timed so the remaining distance takes as long as the finger would.
+          const ms = Math.round(Math.min(260, Math.max(120, (w - cur.dx) / Math.max(1.2, vEnd))));
+          const out = `${ms}ms linear`;
+          el.style.setProperty('--out-t', out);
           n.style.setProperty('--swipe-x', `${cur.dx}px`);
-          n.style.transform = '';
-          if (head) head.style.transform = '';
+          // The inline transform stays until the leaving animation (which overrides it) starts: cleared, the screen
+          // jumped back for a frame.
           // The lower screen is almost visible: finish smoothly without its own "return" animation;
           // resetting opacity used to make everything under the screen flash.
           const under = underEls();
@@ -280,33 +304,34 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
           const boxes = boxesUnder();
           el.dataset.swiped = '';
           // Everything clears on the curve of the screen sliding out, otherwise the lower screen turns sharp before it leaves.
-          for (const u of under) u.style.setProperty('transition', 'opacity .22s cubic-bezier(.4, 0, .7, .2)', 'important');
+          for (const u of under) u.style.setProperty('transition', `opacity ${out}`, 'important');
           fade(under, 1);
           // The frost covers the whole lower screen at once (the leaving screen hides the rest): a clip following the
           // screen lagged behind it on the iPhone and left a sharp band.
-          veilSet(1, w, 'opacity .22s cubic-bezier(.4, 0, .7, .2)');
+          veilSet(1, w, `opacity ${out}`);
           const body = bodyUnder();
-          wipe(cards, Infinity, 'clip-path .22s cubic-bezier(.4, 0, .7, .2), opacity .22s cubic-bezier(.4, 0, .7, .2)');
+          wipe(cards, Infinity, `clip-path ${out}, opacity ${out}`);
           fade(cards, 1);
-          for (const b of body) b.style.setProperty('transition', 'opacity .22s cubic-bezier(.4, 0, .7, .2)', 'important');
+          for (const b of body) b.style.setProperty('transition', `opacity ${out}`, 'important');
           fade(body, 1);
-          shift(boxes, 'none', 'transform .22s cubic-bezier(.4, 0, .7, .2)');
+          shift(boxes, 'none', `transform ${out}`);
           n.querySelector<HTMLButtonElement>(':scope > .m-head .pill-btn')?.click();
           swallow();
           window.setTimeout(() => {
             o.current.onPeek(false);
-            window.setTimeout(() => {
-              fade(under, null);
-              for (const u of under) u.style.removeProperty('transition');
-              wipe(cards, null);
-              fade(cards, null);
-              fade(body, null);
-              for (const b of body) b.style.removeProperty('transition');
-              shift(boxes, null);
-              veilOff();
-              delete el.dataset.swiped;
-            }, 80);
-          }, 400);
+            fade(under, null);
+            for (const u of under) u.style.removeProperty('transition');
+            wipe(cards, null);
+            fade(cards, null);
+            fade(body, null);
+            for (const b of body) b.style.removeProperty('transition');
+            shift(boxes, null);
+            veilOff();
+            delete el.dataset.swiped;
+            el.style.removeProperty('--out-t');
+            if (n.isConnected) n.style.transform = '';
+            if (head?.isConnected) head.style.transform = '';
+          }, Math.max(ms, 220) + 32);
         } else {
           n.style.transition = 'transform .26s cubic-bezier(.2, .8, .2, 1)';
           n.style.transform = 'translateX(0)';

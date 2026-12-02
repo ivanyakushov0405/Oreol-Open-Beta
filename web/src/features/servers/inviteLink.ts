@@ -1,0 +1,68 @@
+import type { MouseEvent } from 'react';
+import { api, ApiError } from '../../shared/api';
+import { t } from '../../shared/i18n';
+import type { ServerInvitePreview } from './ServerCard';
+
+export const OPEN_SERVER_INVITE = 'oreol:open-server-invite';
+export const INVITE_UNAVAILABLE = 'oreol:invite-unavailable';
+
+export function reportInviteUnavailable(path: string, message: string) {
+  previews.delete(path);
+  window.dispatchEvent(new CustomEvent(INVITE_UNAVAILABLE, { detail: { path, message } }));
+}
+
+type PreviewEntry = { until: number; result: Promise<ServerInvitePreview>; preview?: ServerInvitePreview; failure?: string };
+const previews = new Map<string, PreviewEntry>();
+
+export function cachedInvitePreview(path: string) {
+  const preview = previews.get(path)?.preview;
+  return preview && (!preview.expiresAt || Date.parse(preview.expiresAt) > Date.now()) ? preview : undefined;
+}
+
+export function cachedInviteFailure(path: string) {
+  const entry = previews.get(path);
+  if (entry?.failure) return entry.failure;
+  if (entry?.preview?.expiresAt && Date.parse(entry.preview.expiresAt) <= Date.now()) return t('Приглашение истекло');
+  return '';
+}
+
+export function loadInvitePreview(path: string) {
+  const now = Date.now();
+  const cached = previews.get(path);
+  if (cached && cached.until > now) return cached.result;
+  const result = api<ServerInvitePreview>(path);
+  const entry: PreviewEntry = { until: now + 20_000, result, preview: cached?.preview, failure: cached?.failure };
+  previews.set(path, entry);
+  if (previews.size > 100) previews.delete(previews.keys().next().value!);
+  void result.then(
+    (preview) => { entry.preview = preview; entry.failure = undefined; },
+    (err) => {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 410)) {
+        entry.preview = undefined;
+        entry.failure = err.message;
+      } else if (previews.get(path) === entry) {
+        previews.delete(path);
+      }
+    },
+  );
+  return result;
+}
+
+export function invitePreviewPath(url: string) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.origin !== location.origin) return null;
+    const token = /^\/invite\/([A-Za-z0-9_-]{12}(?:[A-Za-z0-9_-]{20})?)\/?$/.exec(parsed.pathname)?.[1];
+    if (token) return `/api/invites/${token}`;
+    const serverId = /^\/servers\/([a-f0-9]{24})\/?$/.exec(parsed.pathname)?.[1];
+    return serverId ? `/api/servers/${serverId}/join` : null;
+  } catch {
+    return null;
+  }
+}
+
+export function openInviteLink(e: MouseEvent, path: string | null) {
+  if (!path || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  window.dispatchEvent(new CustomEvent(OPEN_SERVER_INVITE, { detail: path }));
+}

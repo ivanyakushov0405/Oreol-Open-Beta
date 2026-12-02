@@ -100,13 +100,13 @@ export function PhotoGrid({ photos, onOpen }: { photos: Attachment[]; onOpen?: (
       {a.video ? (
         <>
           {/* #t makes Safari show the first frame instead of a black box. */}
-          <video src={a.url + '#t=0.1'} muted playsInline preload="metadata" tabIndex={-1} />
+          <LoadingMedia kind="video" key={a.url} src={a.url + '#t=0.1'} muted playsInline preload="metadata" tabIndex={-1} />
           <span className="ph-play">
             <Icon name="play" size={22} />
           </span>
         </>
       ) : (
-        <img src={a.url} alt="" loading="lazy" decoding="async" draggable={false} />
+        <LoadingMedia kind="image" key={a.url} src={a.url} placeholderColor={a.color} alt="" loading="lazy" decoding="async" draggable={false} />
       )}
     </button>
   );
@@ -215,7 +215,12 @@ export async function copyPhoto(url: string) {
   }
 }
 
-export function PhotoViewer({ photos, start, onClose }: { photos: Attachment[]; start: number; onClose: () => void }) {
+export function PhotoViewer({ photos, start, onClose, onGoToMessage }: {
+  photos: Attachment[];
+  start: number;
+  onClose: () => void;
+  onGoToMessage?: (index: number) => void;
+}) {
   const [i, setI] = useState(start);
   const n = photos.length;
   const [more, setMore] = useState(false);
@@ -491,14 +496,14 @@ export function PhotoViewer({ photos, start, onClose }: { photos: Attachment[]; 
             <Icon name="download" />
           </button>
         ) : (
-          <>
-            <a className="icon-btn" href={a.url} target="_blank" rel="noreferrer" title={t('Открыть оригинал')}>
-              <Icon name="expand" />
-            </a>
-            <button type="button" className={'icon-btn' + (more ? ' active' : '')} title={t('Ещё')} aria-expanded={more} onClick={() => setMore((v) => !v)}>
-              <Icon name="more" />
-            </button>
-          </>
+          <a className="icon-btn" href={a.url} target="_blank" rel="noreferrer" title={t('Открыть оригинал')}>
+            <Icon name="expand" />
+          </a>
+        )}
+        {(!touch || onGoToMessage) && (
+          <button type="button" className={'icon-btn' + (more ? ' active' : '')} title={t('Ещё')} aria-expanded={more} onClick={() => setMore((v) => !v)}>
+            <Icon name="more" />
+          </button>
         )}
         <button type="button" className="icon-btn" title={t('Закрыть')} onClick={onClose}>
           <Icon name="close" />
@@ -506,6 +511,12 @@ export function PhotoViewer({ photos, start, onClose }: { photos: Attachment[]; 
       </div>
       {more && (
         <div className="phv-menu msg-menu" role="menu">
+          {onGoToMessage && (
+            <button type="button" role="menuitem" className="msg-menu-item" onClick={() => onGoToMessage(i)}>
+              <Icon name="chats" size={18} />
+              <span>{t('Перейти к сообщению')}</span>
+            </button>
+          )}
           {!a.video && <button
             type="button"
             role="menuitem"
@@ -540,12 +551,12 @@ export function PhotoViewer({ photos, start, onClose }: { photos: Attachment[]; 
             <div className="phv-slide" key={k} style={{ left: `${k * 100}%` }} aria-hidden={k !== 0 || undefined}>
               {p.video ? (
                 k === 0 ? (
-                  <video className="phv-img phv-video" src={p.url} controls autoPlay playsInline />
+                  <LoadingMedia kind="video" key={p.url} className="phv-img phv-video" src={p.url} controls autoPlay playsInline />
                 ) : (
-                  <video className="phv-img phv-video" src={p.url + '#t=0.1'} muted playsInline preload="metadata" />
+                  <LoadingMedia kind="video" key={p.url + '#t=0.1'} className="phv-img phv-video" src={p.url + '#t=0.1'} muted playsInline preload="metadata" />
                 )
               ) : (
-                <img className="phv-img" src={p.url} alt="" draggable={false} />
+                <LoadingMedia kind="image" key={p.url} className="phv-img" src={p.url} alt="" draggable={false} />
               )}
             </div>
           );
@@ -583,3 +594,4 @@ export function ZoomAvatar({ className, url, children }: { className: string; ur
     </>
   );
 }
+import { LoadingMedia } from './LoadingMedia';

@@ -1,4 +1,4 @@
-import { springPress } from '../../shared/ui/press';
+import { springNavigate, springPointerDown, springPress } from '../../shared/ui/press';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '../../shared/icons';
 import { t } from '../../shared/i18n';
@@ -54,12 +54,16 @@ export function Head({
   const swapIn = bump > 1 || ghost ? ' sw-in' : '';
   return (
     <div className={'m-head' + (pop ? ' pop' : '')} ref={ref}>
-      <button className={'pill-btn glass' + bumpCls} onClick={(e) => (springPress(e.currentTarget), onBack())} title={t('Назад')}>
+      <button className={'pill-btn glass' + bumpCls} onPointerDown={(e) => springPointerDown(e, e.currentTarget)} onClick={(e) => springNavigate(e, onBack)} title={t('Назад')}>
         <Icon name="back" />
       </button>
       <div
         className={'title-pill glass' + bumpCls + (onTitle ? ' tappable' : '')}
-        {...(onTitle && { role: 'button', tabIndex: 0, onClick: (e: React.MouseEvent<HTMLElement>) => (springPress(e.currentTarget, 0.05), onTitle()), onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && onTitle() })}
+        {...(onTitle && { role: 'button', tabIndex: 0, onPointerDown: (e: React.PointerEvent<HTMLElement>) => springPointerDown(e, e.currentTarget, .75), onClick: (e: React.MouseEvent<HTMLElement>) => springNavigate(e, onTitle, .75), onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          springNavigate(e, onTitle, .75);
+        } })}
       >
         {avatar}
         {(icon || ghost?.icon) && (
@@ -86,8 +90,13 @@ export function Head({
         <div
           className={'group glass' + (actionsHidden ? ' gone' : bumpCls)}
           aria-hidden={actionsHidden || undefined}
-          onClickCapture={(e) => {
+          onPointerDownCapture={(e) => {
             const b = (e.target as Element).closest('button:not(:disabled)');
+            if (b) springPointerDown(e, b);
+          }}
+          onClickCapture={(e) => {
+            if (e.detail > 0) return;
+            const b = (e.target as Element).closest('button:not(:disabled):not([data-spring-nav])');
             if (b) springPress(b);
           }}
         >

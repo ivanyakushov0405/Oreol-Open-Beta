@@ -1,0 +1,263 @@
+import asyncio
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+from backend.accounts.auth import current_user, unauthorized
+from backend.core.database import db, member_server
+from backend.core.http import json_body
+from backend.chat.messages import purge_room
+from backend.chat.presence import hub
+from backend.servers.routes import (
+    CATEGORY_NAME_MSG,
+    CHANNEL_NAME_MSG,
+    MAX_CATEGORIES,
+    MAX_CHANNELS,
+    VOICE_NAME_MSG,
+    channel_json,
+    channels_changed,
+    clean_category_name,
+    clean_channel_name,
+    field_error,
+    free_slug,
+    name_taken,
+    new_room,
+    server_category,
+    server_channel,
+)
+from backend.voice.routes import close_voice_room
+
+router = APIRouter()
+
+@router.post("/api/servers/{server_id}/channels")
+async def channel_create(server_id: str, request: Request):
+    row = current_user(request)
+    if not row:
+        return unauthorized()
+    data = await json_body(request)
+    kind = "voice" if data.get("kind") == "voice" else "text"
+    name = clean_channel_name(data.get("name", ""), kind)
+    if not name:
+        return field_error(VOICE_NAME_MSG if kind == "voice" else CHANNEL_NAME_MSG)
+    conn = db()
+    try:
+        srv = member_server(conn, row["id"], server_id)
+        if not srv:
+            return JSONResponse({"error": "Вы не участник этого сервера"}, status_code=403)
+        if srv["owner_id"] != row["id"]:
+            return JSONResponse({"error": "Каналами и категориями управляет только владелец сервера"}, status_code=403)
+        if conn.execute("SELECT COUNT(*) FROM channels WHERE server_id = ?", (srv["id"],)).fetchone()[0] >= MAX_CHANNELS:
+            return JSONResponse({"error": "На сервере уже максимум каналов"}, status_code=400)
+        if name_taken(conn, srv["id"], kind, name):
+            return field_error("Канал с таким названием уже есть", 409)
+        if "category" in data:
+            category = server_category(conn, srv["id"], data.get("category"))
+        else:
+            got = conn.execute("SELECT id FROM categories WHERE server_id = ? AND base = ?", (srv["id"], kind)).fetchone()
+            category = got["id"] if got else None
+        position = conn.execute(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM channels WHERE server_id = ? AND category_id IS ?", (srv["id"], category)
+        ).fetchone()[0]
+        room = new_room(srv["id"])
+        conn.execute(
+            "INSERT INTO channels (server_id, slug, name, kind, room, position, created_by, lk_room, category_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (srv["id"], free_slug(conn, srv["id"], name), name, kind, room, position, row["id"], room if kind == "voice" else None, category),
+        )
+        conn.commit()
+        channel = conn.execute("SELECT * FROM channels WHERE room = ?", (room,)).fetchone()
+        out = await channels_changed(conn, srv)
+    finally:
+        conn.close()
+    return {"server": out, "channel": channel_json(channel)}
+
+
+@router.get("/api/servers/{server_id}/channels/{slug}")
+async def channel_info(server_id: str, slug: str, request: Request):
+    """What deleting the channel would take away."""
+    row = current_user(request)
+    if not row:
+        return unauthorized()
+    conn = db()
+    try:
+        _, ch = server_channel(conn, row["id"], server_id, slug)
+        if not ch:
+            return JSONResponse({"error": "Канал не найден"}, status_code=404)
+        count = conn.execute("SELECT COUNT(*) FROM messages WHERE room = ? AND sys IS NULL", (ch["room"],)).fetchone()[0]
+    finally:
+        conn.close()
+    return {"channel": channel_json(ch), "messages": count}
+
+
+@router.patch("/api/servers/{server_id}/channels/{slug}")
+async def channel_rename(server_id: str, slug: str, request: Request):
+    row = current_user(request)
+    if not row:
+        return unauthorized()
+    data = await json_body(request)
+    conn = db()
+    try:
+        srv, ch = server_channel(conn, row["id"], server_id, slug)
+        if not ch:
+            return JSONResponse({"error": "Канал не найден"}, status_code=404)
+        if srv["owner_id"] != row["id"]:
+            return JSONResponse({"error": "Каналами и категориями управляет только владелец сервера"}, status_code=403)
+        name = clean_channel_name(data.get("name", ""), ch["kind"])
+        if not name:
+            return field_error(VOICE_NAME_MSG if ch["kind"] == "voice" else CHANNEL_NAME_MSG)
+        if name_taken(conn, srv["id"], ch["kind"], name, skip_id=ch["id"]):
+            return field_error("Канал с таким названием уже есть", 409)
+        conn.execute("UPDATE channels SET name = ? WHERE id = ?", (name, ch["id"]))
+        conn.commit()
+        channel = conn.execute("SELECT * FROM channels WHERE id = ?", (ch["id"],)).fetchone()
+        out = await channels_changed(conn, srv)
+    finally:
+        conn.close()
+    return {"server": out, "channel": channel_json(channel)}
+
+
+@router.delete("/api/servers/{server_id}/channels/{slug}")
+async def channel_delete(server_id: str, slug: str, request: Request):
+    row = current_user(request)
+    if not row:
+        return unauthorized()
+    conn = db()
+    try:
+        srv, ch = server_channel(conn, row["id"], server_id, slug)
+        if not ch:
+            return JSONResponse({"error": "Канал не найден"}, status_code=404)
+        if srv["owner_id"] != row["id"]:
+            return JSONResponse({"error": "Каналами и категориями управляет только владелец сервера"}, status_code=403)
+        if ch["base"]:
+            return JSONResponse({"error": "Основной канал нельзя удалить"}, status_code=400)
+        conn.execute("DELETE FROM channels WHERE id = ?", (ch["id"],))
+        conn.commit()
+        out = await channels_changed(conn, srv)
+    finally:
+        conn.close()
+    # Sockets still open on the room are closed; the client stops retrying on this code.
+    for ws, _ in list(hub.rooms.get(ch["room"], [])):
+        try:
+            await ws.close(code=4404)
+        except Exception:
+            pass
+    if ch["kind"] == "voice" and ch["lk_room"]:
+        await close_voice_room(ch["lk_room"])
+    await asyncio.to_thread(purge_room, ch["room"])
+    return {"server": out}
+
+
+@router.post("/api/servers/{server_id}/categories")
+async def category_create(server_id: str, request: Request):
+    row = current_user(request)
+    if not row:
+        return unauthorized()
+    name = clean_category_name((await json_body(request)).get("name", ""))
+    if not name:
+        return field_error(CATEGORY_NAME_MSG)
+    conn = db()
+    try:
+        srv = member_server(conn, row["id"], server_id)
+        if not srv:
+            return JSONResponse({"error": "Вы не участник этого сервера"}, status_code=403)
+        if srv["owner_id"] != row["id"]:
+            return JSONResponse({"error": "Каналами и категориями управляет только владелец сервера"}, status_code=403)
+        if conn.execute("SELECT COUNT(*) FROM categories WHERE server_id = ?", (srv["id"],)).fetchone()[0] >= MAX_CATEGORIES:
+            return JSONResponse({"error": "На сервере уже максимум категорий"}, status_code=400)
+        position = conn.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM categories WHERE server_id = ?", (srv["id"],)).fetchone()[0]
+        cat = conn.execute(
+            "INSERT INTO categories (server_id, name, position) VALUES (?, ?, ?)", (srv["id"], name, position)
+        ).lastrowid
+        conn.commit()
+        out = await channels_changed(conn, srv)
+    finally:
+        conn.close()
+    return {"server": out, "category": cat}
+
+
+@router.patch("/api/servers/{server_id}/categories/{cat_id}")
+async def category_rename(server_id: str, cat_id: int, request: Request):
+    row = current_user(request)
+    if not row:
+        return unauthorized()
+    name = clean_category_name((await json_body(request)).get("name", ""))
+    if not name:
+        return field_error(CATEGORY_NAME_MSG)
+    conn = db()
+    try:
+        srv = member_server(conn, row["id"], server_id)
+        if not srv or server_category(conn, srv["id"], cat_id) is None:
+            return JSONResponse({"error": "Категория не найдена"}, status_code=404)
+        if srv["owner_id"] != row["id"]:
+            return JSONResponse({"error": "Каналами и категориями управляет только владелец сервера"}, status_code=403)
+        conn.execute("UPDATE categories SET name = ? WHERE id = ?", (name, cat_id))
+        conn.commit()
+        out = await channels_changed(conn, srv)
+    finally:
+        conn.close()
+    return {"server": out}
+
+
+@router.delete("/api/servers/{server_id}/categories/{cat_id}")
+async def category_delete(server_id: str, cat_id: int, request: Request):
+    """Removes only the category: its channels stay, at the end of the channels outside categories."""
+    row = current_user(request)
+    if not row:
+        return unauthorized()
+    conn = db()
+    try:
+        srv = member_server(conn, row["id"], server_id)
+        if not srv or server_category(conn, srv["id"], cat_id) is None:
+            return JSONResponse({"error": "Категория не найдена"}, status_code=404)
+        if srv["owner_id"] != row["id"]:
+            return JSONResponse({"error": "Каналами и категориями управляет только владелец сервера"}, status_code=403)
+        start = conn.execute(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM channels WHERE server_id = ? AND category_id IS NULL", (srv["id"],)
+        ).fetchone()[0]
+        ids = [r[0] for r in conn.execute("SELECT id FROM channels WHERE category_id = ? ORDER BY position, id", (cat_id,))]
+        for i, cid in enumerate(ids):
+            conn.execute("UPDATE channels SET category_id = NULL, position = ? WHERE id = ?", (start + i, cid))
+        conn.execute("DELETE FROM categories WHERE id = ?", (cat_id,))
+        conn.commit()
+        out = await channels_changed(conn, srv)
+    finally:
+        conn.close()
+    return {"server": out}
+
+
+@router.put("/api/servers/{server_id}/layout")
+async def channels_layout(server_id: str, request: Request):
+    """The whole order at once: categories, and every channel with its category, as the settings list shows them."""
+    row = current_user(request)
+    if not row:
+        return unauthorized()
+    data = await json_body(request)
+    cats, chans = data.get("categories"), data.get("channels")
+    if not isinstance(cats, list) or not isinstance(chans, list) or not all(isinstance(c, dict) for c in chans):
+        return JSONResponse({"error": "Неверный порядок каналов"}, status_code=400)
+    conn = db()
+    try:
+        srv = member_server(conn, row["id"], server_id)
+        if not srv:
+            return JSONResponse({"error": "Вы не участник этого сервера"}, status_code=403)
+        if srv["owner_id"] != row["id"]:
+            return JSONResponse({"error": "Каналами и категориями управляет только владелец сервера"}, status_code=403)
+        have_cats = {r[0] for r in conn.execute("SELECT id FROM categories WHERE server_id = ?", (srv["id"],))}
+        have_chans = {r[0] for r in conn.execute("SELECT slug FROM channels WHERE server_id = ?", (srv["id"],))}
+        slugs = [str(c.get("id")) for c in chans]
+        # Someone else changed the channels meanwhile: the client reloads the list instead of overwriting it.
+        if sorted(cats, key=str) != sorted(have_cats, key=str) or len(cats) != len(have_cats) or sorted(slugs) != sorted(have_chans) or len(slugs) != len(have_chans):
+            return JSONResponse({"error": "Каналы изменились, обновите список"}, status_code=409)
+        for pos, cid in enumerate(cats):
+            conn.execute("UPDATE categories SET position = ? WHERE id = ?", (pos, cid))
+        seen: dict = {}
+        for c, slug in zip(chans, slugs):
+            cat = c.get("category") if c.get("category") in have_cats else None
+            pos = seen.get(cat, 0)
+            seen[cat] = pos + 1
+            conn.execute("UPDATE channels SET category_id = ?, position = ? WHERE server_id = ? AND slug = ?", (cat, pos, srv["id"], slug))
+        conn.commit()
+        out = await channels_changed(conn, srv)
+    finally:
+        conn.close()
+    return {"server": out}

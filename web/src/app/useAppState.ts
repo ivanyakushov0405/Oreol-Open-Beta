@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useChat } from '../features/chat/useChat';
 import { IS_MOBILE_DEVICE, savedVoice, useVoice, useVoiceRoster, type RosterEntry, type VoicePeer } from '../features/voice/useVoice';
-import { api, putUser, refreshUsers, type Me, type Member } from '../shared/api';
-import type { Server, ServerId, Status } from '../shared/model';
+import { api, putUser, putUsers, refreshUsers, type Me, type Member } from '../shared/api';
+import type { Channel, Server, ServerId, Status } from '../shared/model';
+import { SERVER_NICKNAME_CHANGED, type ServerNicknameChange } from '../shared/model';
 import { useToast, type ToastKind } from '../shared/ui/Toast';
 import { t } from '../shared/i18n';
 import { useServerUnread } from '../features/servers/serverUnread';
@@ -54,7 +55,18 @@ const LS_GLASS_UI = 'oreol.glassUi';
 const LS_PATTERN = 'oreol.chatPattern';
 const LS_LIVE_BG = 'oreol.liveBg';
 const LS_GLOWS = 'oreol.bgGlows';
-const LS_SERVER = 'oreol.server';
+export const LS_SERVER = 'oreol.server';
+export type InitialMembers = { serverId: string; members: Member[] };
+/** Last text channel opened on each server (key "server:text", value its room), so entering a server reopens it. */
+const LS_PICK = 'oreol.lastChannel';
+const readPick = (): Record<string, string> => {
+  try {
+    const v = JSON.parse(lsGet(LS_PICK) || '{}');
+    return v && typeof v === 'object' ? (v as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+};
 const LS_STATUS = 'oreol.status';
 
 export function lsGet(key: string) {
@@ -94,6 +106,7 @@ export function useAppState(
   theme: Theme,
   themePref: ThemePref,
   setTheme: (t: ThemePref) => void,
+  initialMembers?: InitialMembers,
 ) {
   const name = me.username;
   useEffect(() => {
@@ -157,19 +170,38 @@ export function useAppState(
     d.glows = bgGlows ? 'on' : 'off';
   }, [glassUi, chatPattern, liveBg, bgGlows]);
   const serverById = useCallback((id: string | null | undefined) => servers.find((s) => s.id === id), [servers]);
-  const [serverId, setServerIdState] = useState<ServerId>(() => (serverById(lsGet(LS_SERVER)) ?? servers[0]).id);
+  const [serverId, setServerIdState] = useState<ServerId>(() => (serverById(initialMembers?.serverId) ?? serverById(lsGet(LS_SERVER)) ?? servers[0]).id);
   const setServerId = (id: ServerId) => {
     setServerIdState(id);
     lsSet(LS_SERVER, id);
   };
   const server = serverById(serverId) ?? servers[0];
-  const textChannel = server.channels.find((c) => c.kind === 'text') ?? null;
-  const voiceChannel = server.channels.find((c) => c.kind === 'voice') ?? null;
+  const serverOf = useCallback((room: string) => servers.find((s) => s.channels.some((c) => c.room === room)), [servers]);
+  // Both chat sockets follow the channel last opened on each server, per kind (key "server:kind", value its room).
+  const [pick, setPick] = useState<Record<string, string>>(readPick);
+  useEffect(() => {
+    const texts = Object.fromEntries(Object.entries(pick).filter(([k]) => k.endsWith(':text')));
+    lsSet(LS_PICK, Object.keys(texts).length ? JSON.stringify(texts) : null);
+  }, [pick]);
+  const pickChannel = useCallback(
+    (c: Channel) => {
+      const srv = serverOf(c.room);
+      if (!srv) return;
+      const key = `${srv.id}:${c.kind}`;
+      setPick((p) => (p[key] === c.room ? p : { ...p, [key]: c.room }));
+    },
+    [serverOf],
+  );
+  const voice = useVoice(name);
+  const texts = server.channels.filter((c) => c.kind === 'text');
+  const voices = server.channels.filter((c) => c.kind === 'voice');
+  const textChannel = texts.find((c) => c.room === pick[`${server.id}:text`]) ?? texts.find((c) => c.base) ?? texts[0] ?? null;
+  const voiceChannel =
+    voices.find((c) => c.room === pick[`${server.id}:voice`]) ?? voices.find((c) => c.room === voice.channel) ?? voices.find((c) => c.base) ?? voices[0] ?? null;
   const [status, setStatusState] = useState<Status>(me.status ?? 'online');
   useEffect(() => lsSet(LS_STATUS, null), []);
-  const voice = useVoice(name);
   const general = useChat(textChannel?.room ?? null, name);
-  const lobby = useChat(voiceChannel?.room ?? null, name);
+  const lobby = useChat(voice.state === 'connected' ? voice.channel : voiceChannel?.room ?? null, name);
   const { servers: serverUnread, rooms: roomUnread } = useServerUnread(name, serverId, general.myRead, lobby.myRead);
   // A freshly opened socket has no presence yet: keep the last known one instead of showing everyone offline.
   const lastStatuses = useRef<Record<string, Status>>({});
@@ -189,57 +221,97 @@ export function useAppState(
     setSeenNow((s) => ({ ...s, ...Object.fromEntries(gone.map((n) => [n, at])) }));
   }, [statuses]);
   // Show the last known member list when switching servers, otherwise "n online" shows 0 for a moment.
-  const memberCache = useRef(new Map<string, Member[]>());
-  const [memberRows, setMemberRows] = useState<Member[]>([]);
+  const [memberCache, setMemberCache] = useState<Record<string, Member[]>>(() => initialMembers
+    ? { [initialMembers.serverId]: initialMembers.members } : {});
+  const bootMembers = useRef(initialMembers?.serverId);
+  const memberRequests = useRef(new Set<string>());
+  const memberRows = memberCache[serverId];
+  const serverNicknames = useMemo(() => new Map(
+    (memberRows ?? []).map((member) => [member.username, member.serverNickname ?? '']),
+  ), [memberRows]);
+  const [nicknameServer, setNicknameServer] = useState<Server | null>(null);
+  useEffect(() => {
+    const update = (event: Event) => {
+      const { serverId, username, nickname } = (event as CustomEvent<ServerNicknameChange>).detail;
+      setMemberCache((cache) => {
+        const rows = cache[serverId];
+        if (!rows?.some((member) => member.username === username && member.serverNickname !== nickname)) return cache;
+        return { ...cache, [serverId]: rows.map((member) => member.username === username ? { ...member, serverNickname: nickname } : member) };
+      });
+    };
+    window.addEventListener(SERVER_NICKNAME_CHANGED, update);
+    return () => window.removeEventListener(SERVER_NICKNAME_CHANGED, update);
+  }, []);
   const loadMembers = useCallback(async () => {
+    if (memberRequests.current.has(serverId)) return;
+    memberRequests.current.add(serverId);
     try {
       const r = await api<{ members: Member[] }>(`/api/servers/${encodeURIComponent(serverId)}/members`);
-      r.members.forEach(putUser);
-      memberCache.current.set(serverId, r.members);
-      setMemberRows(r.members);
+      putUsers(r.members);
+      setMemberCache((cache) => ({ ...cache, [serverId]: r.members }));
     } catch {
       /* ignore */
+    } finally {
+      memberRequests.current.delete(serverId);
     }
   }, [serverId]);
   useEffect(() => {
-    setMemberRows(memberCache.current.get(serverId) ?? []);
-    void loadMembers();
+    if (bootMembers.current !== serverId) void loadMembers();
+    bootMembers.current = undefined;
     const id = window.setInterval(() => void loadMembers(), 30000);
     return () => window.clearInterval(id);
-  }, [loadMembers]);
+  }, [loadMembers, serverId]);
   useEffect(() => {
-    if (memberRows.length && Object.keys(statuses).some((n) => !memberRows.some((m) => m.username === n))) void loadMembers();
+    if (memberRows?.length && Object.keys(statuses).some((n) => !memberRows.some((m) => m.username === n))) void loadMembers();
   }, [statuses]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusOf = useCallback((n: string): Status => (n === name ? status : statuses[n] ?? 'offline'), [name, status, statuses]);
   const members = useMemo(
-    () => memberRows.map((m) => ({ ...m, status: statusOf(m.username), lastSeen: seenNow[m.username] ?? m.lastSeen })),
+    () => (memberRows ?? []).map((m) => ({ ...m, status: statusOf(m.username), lastSeen: seenNow[m.username] ?? m.lastSeen })),
     [memberRows, statusOf, seenNow],
   );
   const lastSeenOf = useCallback((n: string) => members.find((m) => m.username === n)?.lastSeen ?? null, [members]);
   const membersOnline = members.filter((m) => m.status !== 'offline');
   const membersOffline = members.filter((m) => m.status === 'offline');
-  const membersReady = memberCache.current.has(serverId);
-  const inVoiceHere = voice.state !== 'idle' && voice.server === serverId;
-  const liveHere = inVoiceHere && voice.state === 'connected';
-  // Right after leaving this server's voice the server still lists us for a second; hide ourselves meanwhile,
+  const membersReady = memberRows !== undefined;
+  /** In voice in the voice channel shown on this server (the one its voice screen and lobby chat show). */
+  const inVoiceHere = voice.state !== 'idle' && !!voiceChannel && voice.channel === voiceChannel.room;
+  // Right after leaving voice the server still lists us for a second; hide ourselves meanwhile,
   // otherwise our tile reappears and slides out again.
   const wasLive = useRef(false);
   const hideSelfUntil = useRef(0);
-  if (wasLive.current && !liveHere && voice.state === 'idle') hideSelfUntil.current = Date.now() + 5000;
+  if (wasLive.current && voice.state === 'idle') hideSelfUntil.current = Date.now() + 5000;
   if (voice.state === 'connecting') hideSelfUntil.current = 0;
-  wasLive.current = liveHere;
-  const seed: RosterEntry[] | undefined = liveHere
-    ? voice.peers.filter((p) => !p.isLocal).map((p) => ({ identity: p.identity, isMuted: p.micMuted, deafened: p.deafened, camera: Boolean(p.camera), screen: Boolean(p.screen), mobile: p.mobile }))
-    : undefined;
-  const rosterAll = useVoiceRoster(!liveHere, serverId, seed);
-  const roster = hideSelfUntil.current > Date.now() ? rosterAll.filter((r) => r.identity !== name) : rosterAll;
-  const joinVoice = () => {
-    if (!inVoiceHere) void voice.join(serverId);
+  wasLive.current = voice.state === 'connected';
+  const roster = useVoiceRoster(serverId);
+  const liveIn = (room: string) => voice.state === 'connected' && voice.channel === room;
+  /** Who is in a voice channel of this server: from LiveKit when we are in it, otherwise from the polled roster. */
+  const usersIn = (room: string): VoicePeer[] => {
+    if (liveIn(room)) return voice.peers;
+    // We are elsewhere (or just left): the roster may still list us here for a moment.
+    const dropSelf = hideSelfUntil.current > Date.now() || (voice.state !== 'idle' && voice.channel !== room);
+    const list: VoicePeer[] = (roster[room] ?? NO_ENTRIES)
+      .filter((r) => !(dropSelf && r.identity === name))
+      .map((r) => ({ identity: r.identity, isLocal: r.identity === name, speaking: false, micMuted: r.isMuted, deafened: Boolean(r.deafened), camOn: Boolean(r.camera), screenOn: Boolean(r.screen), mobile: Boolean(r.mobile) }));
+    // While connecting (e.g. after reload) show ourselves in the channel right away.
+    if (voice.state === 'connecting' && voice.channel === room && !list.some((r) => r.identity === name))
+      list.push({ identity: name, isLocal: true, speaking: false, micMuted: false, deafened: false, mobile: IS_MOBILE_DEVICE });
+    return list;
+  };
+  const joinVoice = (c?: Channel) => {
+    const ch = c ?? voiceChannel;
+    // A channel created a moment ago is not in the list yet: it belongs to the open server.
+    const srv = ch && (serverOf(ch.room) ?? server);
+    if (!ch || ch.kind !== 'voice' || !srv) return;
+    pickChannel(ch);
+    if (voice.state !== 'idle' && voice.channel === ch.room) return;
+    void voice.join(srv.id, ch.room);
   };
   const { toast, show } = useToast();
   useEffect(() => {
     const saved = savedVoice();
-    if (saved && serverById(saved.server)) void voice.join(saved.server, saved.startedAt);
+    const voices = serverById(saved?.server)?.channels.filter((c) => c.kind === 'voice') ?? [];
+    const ch = saved?.channel ? voices.find((c) => c.room === saved.channel) : (voices.find((c) => c.base) ?? voices[0]);
+    if (saved && ch) void voice.join(saved.server, ch.room, saved.startedAt);
     else if (saved) voice.leave();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setStatus = (s: Status) => {
@@ -307,18 +379,17 @@ export function useAppState(
         ? t('Голосовой канал: переподключаемся…')
         : null;
 
-  // Who is in the current server's lobby: from LiveKit when we are in it, otherwise polled from the backend.
-  const voiceSource: 'live' | 'roster' = inVoiceHere && voice.state === 'connected' ? 'live' : 'roster';
-  const voiceUsers: VoicePeer[] =
-    voiceSource === 'live'
-      ? voice.peers
-      : [
-          ...roster.map((r) => ({ identity: r.identity, isLocal: r.identity === name, speaking: false, micMuted: r.isMuted, deafened: Boolean(r.deafened), camOn: Boolean(r.camera), screenOn: Boolean(r.screen), mobile: Boolean(r.mobile) })),
-          // While reconnecting (e.g. after reload) show ourselves in the channel right away.
-          ...(inVoiceHere && voice.state === 'connecting' && !roster.some((r) => r.identity === name)
-            ? [{ identity: name, isLocal: true, speaking: false, micMuted: false, deafened: false, mobile: IS_MOBILE_DEVICE }]
-            : []),
-        ];
+  // The voice channel we are in was deleted (its call ends on the server too): leave it here as well.
+  const voiceGone = !!voice.channel && !serverOf(voice.channel);
+  useEffect(() => {
+    if (voiceGone) voice.leave();
+  }, [voiceGone]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const voiceSourceOf = (room: string): 'live' | 'roster' => (liveIn(room) ? 'live' : 'roster');
+  const voiceSource = voiceChannel ? voiceSourceOf(voiceChannel.room) : 'roster';
+  const voiceUsers: VoicePeer[] = voiceChannel ? usersIn(voiceChannel.room) : NO_PEERS;
+  /** The voice channel of this server someone is in, if any. */
+  const voiceWhere = (who: string) => voices.find((c) => usersIn(c.room).some((p) => p.identity === who)) ?? null;
 
   return {
     name,
@@ -357,8 +428,15 @@ export function useAppState(
     roomUnread,
     setServerId,
     textChannel,
+    pickChannel,
     voiceChannel,
+    usersIn,
+    voiceSourceOf,
+    voiceWhere,
     members,
+    serverNicknames,
+    nicknameServer,
+    setNicknameServer,
     membersOnline,
     lastSeenOf,
     membersReady,
@@ -376,3 +454,6 @@ export function useAppState(
 }
 
 export type AppState = ReturnType<typeof useAppState>;
+
+const NO_ENTRIES: RosterEntry[] = [];
+const NO_PEERS: VoicePeer[] = [];

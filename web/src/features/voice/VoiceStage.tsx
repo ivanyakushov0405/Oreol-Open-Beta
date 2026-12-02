@@ -13,18 +13,6 @@ import type { VoicePeer } from './useVoice';
 import { plural, t } from '../../shared/i18n';
 
 export function PeerFlags({ p, order }: { p: VoicePeer; order: 'tile' | 'row' }) {
-  const media = (
-    <>
-      {(p.camera || p.camOn) && <Icon name="video" size={16} />}
-      {order === 'row' && (p.screen || p.screenOn) && <Icon name="screen-share" size={16} />}
-    </>
-  );
-  const audio = (
-    <>
-      {p.deafened && <Icon name="headphones-off" size={16} className="off" />}
-      {p.micMuted && <Icon name="mic-off" size={16} className="off" />}
-    </>
-  );
   if (order === 'tile') {
     return (
       <>
@@ -36,8 +24,10 @@ export function PeerFlags({ p, order }: { p: VoicePeer; order: 'tile' | 'row' })
   }
   return (
     <>
-      {media}
-      {audio}
+      {p.micMuted && <Icon name="mic-off" size={16} className="off" />}
+      {p.deafened && <Icon name="headphones-off" size={16} className="off" />}
+      {(p.camera || p.camOn) && <Icon name="video" size={16} />}
+      {(p.screen || p.screenOn) && <Icon name="screen-share" size={16} />}
     </>
   );
 }
@@ -201,13 +191,13 @@ export function VoiceStage({ app, mobile }: { app: AppState; mobile?: boolean })
   const live = here && (v.state === 'connected' || joining);
   const livePeers = joining ? app.voiceUsers : v.peers;
   const preview = live ? [] : app.voiceUsers;
-  const count = live ? livePeers.length + screens.length : preview.length;
-  const { ref, size } = useTileSize(count, !mobile && (live || preview.length > 0), v.startedAt);
   // The key does not depend on the connection, so people already shown do not reappear when we join.
-  const peerTiles = usePeerAnim(live ? livePeers : preview, (p) => p.identity, `${app.server.id}:${app.voiceSource}`, 1500);
+  const peerTiles = usePeerAnim(live ? livePeers : preview, (p) => p.identity, `${app.voiceChannel?.room}:${app.voiceSource}`, 1500);
   const screenTiles = usePeerAnim(live ? screens : [], (p) => p.identity, app.server.id);
+  const count = peerTiles.length + (live ? screenTiles.length : 0);
+  const { ref, size } = useTileSize(count, !mobile && (live || preview.length > 0), v.startedAt);
   if (!live && preview.length > 0) {
-    const other = v.state !== 'idle' && !here ? app.serverById(v.server)?.name ?? null : null;
+    const other = v.state !== 'idle' && !here ? app.serverById(v.server)?.channels.find((c) => c.room === v.channel)?.name ?? null : null;
     const connecting = here && v.state === 'connecting';
     const avatarP = size ? Math.round(Math.min(160, Math.max(56, size.w * 0.38))) : 80;
     return (
@@ -227,10 +217,10 @@ export function VoiceStage({ app, mobile }: { app: AppState; mobile?: boolean })
             <span className="jb-text">
               {connecting
                 ? t('Подключаемся…')
-                : v.error ?? (other ? t('Вы в голосовом канале «{0}»', { 0: other }) : t('{0} в Лобби', { 0: plural(preview.length, 'участник', 'участника', 'участников') }))}
+                : v.error ?? (other ? t('Вы в голосовом канале «{0}»', { 0: other }) : t('{0} в канале', { 0: plural(preview.length, 'участник', 'участника', 'участников') }))}
             </span>
             {!connecting && (
-              <button className="btn btn-primary" onClick={app.joinVoice}>
+              <button className="btn btn-primary" onClick={() => app.joinVoice()}>
                 <Icon name="voice" size={20} />
                 {v.error ? t('Повторить') : other ? t('Перейти сюда') : t('Подключиться')}
               </button>
@@ -241,19 +231,19 @@ export function VoiceStage({ app, mobile }: { app: AppState; mobile?: boolean })
     );
   }
   if (!live) {
-    const other = v.state !== 'idle' && !here ? app.serverById(v.server)?.name ?? null : null;
+    const other = v.state !== 'idle' && !here ? app.serverById(v.server)?.channels.find((c) => c.room === v.channel)?.name ?? null : null;
     return (
       <div className="join-card">
         <div className={'big' + (here && v.state === 'connecting' ? ' pulse' : '')}>
           <Icon name="voice" size={32} />
         </div>
-        <h3>{t('Лобби')}</h3>
+        <h3>{app.voiceChannel?.name ?? t('Лобби')}</h3>
         {here && v.state === 'connecting' ? (
           <p>{t('Подключаемся к голосовому каналу…')}</p>
         ) : (
           <>
-            <p>{v.error ?? (other ? t('Вы в голосовом канале сервера «{0}»', { 0: other }) : t('Вы не в голосовом канале'))}</p>
-            <button className="btn btn-primary" onClick={app.joinVoice} style={{ height: 44, padding: '0 24px' }}>
+            <p>{v.error ?? (other ? t('Вы в голосовом канале «{0}»', { 0: other }) : t('Вы не в голосовом канале'))}</p>
+            <button className="btn btn-primary" onClick={() => app.joinVoice()} style={{ height: 44, padding: '0 24px' }}>
               <Icon name="voice" size={20} />
               {v.error ? t('Повторить') : other ? t('Перейти сюда') : t('Подключиться')}
             </button>
@@ -273,7 +263,7 @@ export function VoiceStage({ app, mobile }: { app: AppState; mobile?: boolean })
   return (
     <>
       <div
-        className="tiles"
+        className={'tiles' + (!mobile && screenTiles.length ? ' with-share' : '')}
         data-n={mobile ? Math.min(Math.max(1, people), 7) : undefined}
         ref={ref}
         style={size ? ({ '--tile-w': `${size.w}px`, '--tile-h': `${size.h}px`, '--tile-s': Math.min(1.7, Math.max(0.85, size.w / 210)).toFixed(3) } as CSSProperties) : undefined}

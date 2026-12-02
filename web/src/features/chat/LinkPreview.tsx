@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { api } from '../../shared/api';
+import { api, ApiError } from '../../shared/api';
+import { ServerInviteErrorCard, InviteServerCard, InviteServerSkeleton, hasInviteErrorCard, type ServerInvitePreview } from '../servers/ServerCard';
+import { INVITE_UNAVAILABLE, cachedInviteFailure, cachedInvitePreview, invitePreviewPath, loadInvitePreview, openInviteLink } from '../servers/inviteLink';
+import { SERVER_DELETED } from '../../shared/model';
+import { t } from '../../shared/i18n';
 
 interface Preview {
   url: string;
@@ -12,18 +16,76 @@ interface Preview {
   h?: number | null;
 }
 
-const cache = new Map<string, Promise<Preview | null>>();
+const cache = new Map<string, { result: Promise<Preview | null>; preview?: Preview | null }>();
 function load(url: string) {
-  let p = cache.get(url);
-  if (!p) {
-    p = api<Preview>(`/api/link-preview?url=${encodeURIComponent(url)}`).catch(() => null);
-    cache.set(url, p);
-  }
-  return p;
+  const cached = cache.get(url);
+  if (cached) return cached.result;
+  const entry: { result: Promise<Preview | null>; preview?: Preview | null } = {
+    result: api<Preview>(`/api/link-preview?url=${encodeURIComponent(url)}`).catch(() => null),
+  };
+  cache.set(url, entry);
+  void entry.result.then((preview) => { entry.preview = preview; });
+  return entry.result;
 }
 
 export function LinkPreview({ url }: { url: string }) {
-  const [data, setData] = useState<Preview | null>(null);
+  const path = invitePreviewPath(url);
+  return path ? <InviteLinkPreview key={path} url={url} path={path} /> : <WebLinkPreview key={url} url={url} />;
+}
+
+function InviteLinkPreview({ url, path }: { url: string; path: string }) {
+  const [preview, setPreview] = useState<ServerInvitePreview | null>(() => cachedInvitePreview(path) ?? null);
+  const [failure, setFailure] = useState(() => cachedInviteFailure(path));
+  useEffect(() => {
+    let alive = true;
+    void loadInvitePreview(path).then(
+      (result) => {
+        if (alive) {
+          setPreview(result);
+          setFailure('');
+        }
+      },
+      (err: Error) => { if (alive) setFailure(err instanceof ApiError && err.status ? err.message : t('Не удалось загрузить приглашение')); },
+    );
+    return () => { alive = false; };
+  }, [path]);
+  useEffect(() => {
+    const unavailable = (e: Event) => {
+      const { path: changed, message } = (e as CustomEvent<{ path: string; message: string }>).detail;
+      if (changed === path) setFailure(message);
+    };
+    const deleted = (e: Event) => {
+      if (preview?.serverId === (e as CustomEvent<string>).detail) setFailure(t('Сервер был удален'));
+    };
+    window.addEventListener(INVITE_UNAVAILABLE, unavailable);
+    window.addEventListener(SERVER_DELETED, deleted);
+    return () => {
+      window.removeEventListener(INVITE_UNAVAILABLE, unavailable);
+      window.removeEventListener(SERVER_DELETED, deleted);
+    };
+  }, [path, preview?.serverId]);
+  useEffect(() => {
+    if (!preview?.expiresAt || failure) return;
+    const id = window.setTimeout(() => {
+      setFailure((current) => current || t('Приглашение истекло'));
+    }, Math.max(0, Date.parse(preview.expiresAt) - Date.now()));
+    return () => window.clearTimeout(id);
+  }, [preview?.expiresAt, failure]);
+  return (
+    <a className="link-card server-invite-link" href={url} onClick={(e) => {
+      e.stopPropagation();
+      openInviteLink(e, path);
+    }}>
+      {failure ? (hasInviteErrorCard(failure)
+        ? <ServerInviteErrorCard message={failure} />
+        : <div className="card server-invite-status">{failure}</div>)
+        : preview ? <InviteServerCard preview={preview} /> : <InviteServerSkeleton />}
+    </a>
+  );
+}
+
+function WebLinkPreview({ url }: { url: string }) {
+  const [data, setData] = useState<Preview | null>(() => cache.get(url)?.preview ?? null);
   const [imgOk, setImgOk] = useState(true);
   useEffect(() => {
     let alive = true;

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { parseRoute, paths, useUrlSync } from '../../app/router';
 import type { AppState } from '../../app/useAppState';
 import { UserPanel } from '../../features/account/UserPanel';
 import { presenceLine } from '../../features/account/status';
 import { ChatBody, PinnedButton } from '../../features/chat/ChatBody';
-import { ChatInfo } from '../../features/chat/ChatInfo';
-import { setMuted, useMuted } from '../../features/notifications/mute';
+import { ChatInfo, openChatSearch, useChatSearchActive } from '../../features/chat/ChatInfo';
+import { serverMuteKey, setMuted, useMuted } from '../../features/notifications/mute';
 import { TypingLine } from '../../features/chat/TypingLine';
 import { chatUnread, UnreadBadge } from '../../features/chat/unread';
 import { MemberCard } from '../../features/members/MemberCard';
@@ -13,11 +13,11 @@ import { MemberRow } from '../../features/members/MemberRow';
 import { EDIT_PROFILE_EVENT, openProfile } from '../../features/profile/profile';
 import { ChannelList } from '../../features/servers/ChannelList';
 import { Rail } from '../../features/servers/Rail';
-import { ServerSettingsBody } from '../../features/settings/ServerSettings';
-import { pressIcon } from '../../features/settings/SettingsScreen';
+import { LeaveServerButton, ServerSettingsBody } from '../../features/settings/ServerSettings';
+import { ServerPrivacyLock } from '../../features/servers/ServerCard';
 import { SettingsScreen } from '../../features/settings/SettingsScreen';
 import { UserSettingsBody } from '../../features/settings/UserSettings';
-import { isServerSection, isUserSection, SERVER_NAV, USER_NAV, userNavOf, userSectionTitle, type ServerSection, type UserSection } from '../../features/settings/nav';
+import { canOpenServerSection, isServerSection, isUserSection, SERVER_NAV, USER_NAV, serverSectionTitle, userNavOf, userSectionTitle, type ServerSection, type UserSection } from '../../features/settings/nav';
 import { VoiceStage } from '../../features/voice/VoiceStage';
 import { Elapsed, VoiceStatus } from '../../features/voice/VoiceStatus';
 import { Icon, type IconName } from '../../shared/icons';
@@ -43,15 +43,26 @@ function TitleButton({ icon, open, disabled, onClick, children }: { icon: IconNa
   );
 }
 
-export function Desktop({ app }: { app: AppState }) {
+export function Desktop({ app, onCreateServer }: { app: AppState; onCreateServer: () => void }) {
   const [home, setHome] = useState(false);
   const [channelId, setChannelId] = useState<string | null>(null);
-  const channel = app.server.channels.find((c) => c.id === channelId) ?? app.server.channels[0];
+  // Without a channel of its own (a server just entered) it is the last text channel opened there.
+  const channel = app.server.channels.find((c) => c.id === channelId) ?? app.textChannel ?? app.server.channels[0];
+  const searchActive = useChatSearchActive(channel?.room);
   const [showMembers, setShowMembers] = useState(true);
   const [voiceChat, setVoiceChat] = useState(false);
+  const canViewVoiceChat = app.voice.state === 'connected' && app.voice.server === app.server.id && app.voice.channel === channel?.room;
+  useEffect(() => {
+    if (!canViewVoiceChat && voiceChat) setVoiceChat(false);
+  }, [canViewVoiceChat, voiceChat]);
   /** Chat info dropdown: under the main title, or (side) under the voice channel's side chat title. */
-  const [info, setInfo] = useState<{ side: boolean; search?: boolean } | null>(null);
+  const [info, setInfo] = useState<{ side: boolean } | null>(null);
   const muted = useMuted(channel?.room);
+  const serverMuted = useMuted(serverMuteKey(app.server.id));
+  // Before paint, so the chat never shows the previous channel's messages under the new title.
+  useLayoutEffect(() => {
+    if (channel) app.pickChannel(channel);
+  }, [channel?.room]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setInfo(null), [channel?.room, app.server.id, voiceChat]);
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [closing, setClosing] = useState(false);
@@ -140,30 +151,17 @@ export function Desktop({ app }: { app: AppState }) {
   if (overlay?.kind === 'server') {
     return (
       <SettingsScreen
-        title={SERVER_NAV.find((n) => n.id === overlay.section)!.label}
+        title={serverSectionTitle(overlay.section)}
         overline={app.server.name}
-        nav={SERVER_NAV}
+        nav={SERVER_NAV.filter(({ id }) => canOpenServerSection(id, app.server, app.me.id))}
         section={overlay.section}
+        active={overlay.section === 'overview-edit' ? 'overview' : overlay.section}
+        footer={app.server.ownerId !== app.me.id ? <LeaveServerButton key={app.server.id} app={app} /> : undefined}
         onSection={(s) => setOverlay({ kind: 'server', section: s })}
         onClose={closeOverlay}
         closing={closing}
-        footer={
-          <button
-            className="nav-item danger"
-            data-ico="trash"
-            onClick={(e) => {
-              pressIcon(e.currentTarget);
-              app.notify(t('Удаление сервера недоступно в демо'));
-            }}
-          >
-            <span className="si">
-              <Icon name="trash" size={18} />
-            </span>
-            {t('Удалить сервер')}
-          </button>
-        }
       >
-        <ServerSettingsBody app={app} section={overlay.section} />
+        <ServerSettingsBody app={app} section={overlay.section} onSection={(section) => setOverlay({ kind: 'server', section })} />
       </SettingsScreen>
     );
   }
@@ -171,7 +169,7 @@ export function Desktop({ app }: { app: AppState }) {
   const openSettings = () => setOverlay({ kind: 'user', section: 'account' });
   const openChannel = (c: Channel) => {
     setChannelId(c.id);
-    if (c.kind === 'voice') app.joinVoice();
+    if (c.kind === 'voice') app.joinVoice(c);
   };
   const isVoice = channel.kind === 'voice';
   const chat = isVoice ? app.lobby : app.general;
@@ -186,14 +184,13 @@ export function Desktop({ app }: { app: AppState }) {
 
   return (
     <div className={'app' + (app.glassChat ? ' glass-chat' : '') + (app.glassVoice ? ' glass-voice' : '') + (fromSettings ? ' from-settings' : '')}>
-      <Rail app={app} home={home} onHome={() => setHome(true)} onServer={(id: ServerId) => {
+      <Rail app={app} home={home} onHome={() => setHome(true)} onCreateServer={onCreateServer} onServer={(id: ServerId) => {
           setHome(false);
           app.setServerId(id);
-          // Opening a server goes to its first text channel, or straight to voice if we are in its voice channel.
+          // Opening a server goes to the text channel last opened there, or straight to voice if we are in its voice channel.
           const srv = app.serverById(id);
           const inHisVoice = app.voice.state !== 'idle' && app.voice.server === id;
-          const ch = srv?.channels.find((c) => (inHisVoice ? c.kind === 'voice' : c.kind !== 'voice'));
-          setChannelId(ch?.id ?? null);
+          setChannelId((inHisVoice && srv?.channels.find((c) => c.room === app.voice.channel)?.id) || null);
           setVoiceChat(false);
         }} />
 
@@ -211,7 +208,11 @@ export function Desktop({ app }: { app: AppState }) {
         ) : (
           <>
             <div className="sidebar-head">
-              <span>{app.server.name}</span>
+              <div className="grow srv-name">
+                {app.server.private && <ServerPrivacyLock size={18} />}
+                <span className="srv-name-text">{app.server.name}</span>
+                {serverMuted && <span className="srv-muted" title={t('Уведомления выключены')}><Icon name="bell-off" size={17} /></span>}
+              </div>
               <button
                 type="button"
                 className="icon-btn srv-arrow"
@@ -223,7 +224,10 @@ export function Desktop({ app }: { app: AppState }) {
               </button>
             </div>
             <div className="sidebar-scroll">
-              <ChannelList app={app} active={channel.id} onOpen={openChannel} />
+              <ChannelList app={app} active={channel.id} onOpen={openChannel} onUser={(name, row) => {
+                const r = row.getBoundingClientRect();
+                setCard({ name, x: r.right + 12, y: r.top });
+              }} />
             </div>
           </>
         )}
@@ -232,7 +236,7 @@ export function Desktop({ app }: { app: AppState }) {
           onOpen={() => {
             setHome(false);
             if (app.voice.server) app.setServerId(app.voice.server as ServerId);
-            setChannelId(app.serverById(app.voice.server)?.channels.find((c) => c.kind === 'voice')?.id ?? null);
+            setChannelId(app.serverById(app.voice.server)?.channels.find((c) => c.room === app.voice.channel)?.id ?? null);
           }}
         />
         <UserPanel app={app} onStage={!home && app.inVoiceHere} onSettings={openSettings} onProfile={() => setOverlay({ kind: 'user', section: 'account-edit' })} />
@@ -276,7 +280,7 @@ export function Desktop({ app }: { app: AppState }) {
                 )}
               </div>
             </TitleButton>
-            {isVoice ? (
+            {isVoice ? (canViewVoiceChat && (
               <div className="actions">
                 <button type="button" className={'btn-chip' + (voiceChat ? ' on' : '')} onClick={() => setVoiceChat((v) => !v)}>
                   <Icon name="chats" size={16} />
@@ -284,7 +288,7 @@ export function Desktop({ app }: { app: AppState }) {
                   {!voiceChat && <UnreadBadge n={chatUnread(app, app.lobby)} rooms={[app.lobby.room]} />}
                 </button>
               </div>
-            ) : (
+            )) : (
             <div className="actions">
               <PinnedButton chat={chat} />
               <button
@@ -298,7 +302,7 @@ export function Desktop({ app }: { app: AppState }) {
               >
                 <Icon name={muted ? 'bell-off' : 'bell'} />
               </button>
-              <button className={'icon-btn' + (info?.search ? ' active' : '')} title={t('Поиск')} onClick={() => setInfo(info?.search ? null : { side: false, search: true })}>
+              <button className="icon-btn chat-search-toggle" title={t('Поиск')} aria-pressed={searchActive} onClick={() => (setInfo(null), openChatSearch(channel.room))}>
                 <Icon name="search" />
               </button>
               <button className={'icon-btn' + (showMembers ? ' active' : '')} title={t('Участники')} onClick={() => setShowMembers((s) => !s)}>
@@ -315,12 +319,12 @@ export function Desktop({ app }: { app: AppState }) {
             <ChatBody app={app} chat={chat} channel={channel} />
           )}
           {info && !info.side && !isVoice && (
-            <ChatInfo key={channel.room + (info.search ? ':s' : '')} app={app} chat={chat} channel={channel} startSearch={info.search} onClose={() => setInfo(null)} />
+            <ChatInfo key={channel.room} app={app} chat={chat} channel={channel} onClose={() => setInfo(null)} />
           )}
         </main>
       )}
 
-      {!home && isVoice && voiceChat && (
+      {!home && isVoice && canViewVoiceChat && voiceChat && (
         <aside className="side-chat glass">
           <div className="main-head">
             <TitleButton icon="chats" open={!!info?.side} onClick={() => setInfo(info ? null : { side: true })}>
@@ -358,7 +362,7 @@ export function Desktop({ app }: { app: AppState }) {
                 name={m.username}
                 me={m.username === app.name}
                 status={m.status}
-                sub={app.voiceUsers.some((v) => v.identity === m.username) ? t('В голосовом · {0}', { 0: voiceName }) : presenceLine(m.status, m.lastSeen)}
+                sub={app.voiceWhere(m.username) ? t('В голосовом · {0}', { 0: app.voiceWhere(m.username)!.name }) : presenceLine(m.status, m.lastSeen)}
                 onClick={openCard(m.username)}
               />
             ))}
@@ -379,11 +383,13 @@ export function Desktop({ app }: { app: AppState }) {
 
       {card && (
         <MemberCard
+          app={app}
           name={card.name}
           me={card.name === app.name}
           at={{ x: card.x, y: card.y }}
           status={app.statusOf(card.name)}
           serverName={app.server.name}
+          serverOwner={cardMember?.serverOwner}
           since={cardMember?.joinedAt ? new Date(cardMember.joinedAt) : new Date()}
           onClose={() => setCard(null)}
           onProfile={() => {

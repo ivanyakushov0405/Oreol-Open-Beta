@@ -20,6 +20,8 @@ export interface Me extends PublicUser {
 }
 
 export interface Member extends PublicUser {
+  serverNickname?: string;
+  serverOwner?: boolean;
   joinedAt: string | null;
   status: Status;
 }
@@ -73,7 +75,9 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
   const legacy = legacyToken();
   if (legacy) headers.Authorization = `Bearer ${legacy}`;
   let body: BodyInit | undefined;
-  if (opts.body instanceof Blob) {
+  if (opts.body instanceof FormData) {
+    body = opts.body;
+  } else if (opts.body instanceof Blob) {
     body = opts.body;
     headers['Content-Type'] = opts.body.type || 'application/octet-stream';
   } else if (opts.body !== undefined) {
@@ -111,6 +115,12 @@ const key = (name: string) => name.toLowerCase();
 
 export function putUser(u: PublicUser) {
   users = { ...users, [key(u.username)]: u };
+  emit();
+}
+
+export function putUsers(list: PublicUser[]) {
+  if (!list.length) return;
+  users = { ...users, ...Object.fromEntries(list.map((u) => [key(u.username), u])) };
   emit();
 }
 

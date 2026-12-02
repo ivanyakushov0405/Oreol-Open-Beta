@@ -6,6 +6,8 @@ import { Avatar } from '../../shared/ui/Avatar';
 import { useMicLevel } from '../voice/micLevel';
 import { AccountMenu } from './AccountMenu';
 import { t } from '../../shared/i18n';
+import { userMenuProps } from '../members/userMenu';
+import { DisplayName } from '../members/Nick';
 
 export function UserPanel({
   app,
@@ -25,7 +27,7 @@ export function UserPanel({
   const panel = useRef<HTMLDivElement>(null);
   useMicLevel(panel, micLive, v.micTrack);
   return (
-    <div className={'user-panel' + (onStage ? ' on-stage' : '')} ref={panel}>
+    <div className={'user-panel' + (onStage ? ' on-stage' : '')} ref={panel} {...userMenuProps(app.name)}>
       {menu && (
         <AccountMenu
           app={app}
@@ -48,7 +50,7 @@ export function UserPanel({
         aria-haspopup="menu"
         aria-expanded={menu}
       >
-        <b>{app.me.displayName}</b>
+        <b><DisplayName name={app.name} /></b>
         <span>{handleOf(app.name)}</span>
       </button>
       <button

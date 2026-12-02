@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 // History API routing without third-party libraries. Screen state is the source of truth and the URL is derived
 // from it; on Back/Forward and on opening a link the state is restored from the URL.
@@ -79,12 +79,16 @@ export function markForward() {
  * Closing a screen goes back in history when the previous entry is exactly its parent,
  * so the browser Back button and the in-app Back button behave the same.
  */
-export function useUrlSync(path: string, apply: (path: string) => void, hold = false) {
+export function useUrlSync(path: string, apply: (path: string) => void, hold = false, beforePaint = false) {
   const applyRef = useRef(apply);
   applyRef.current = apply;
   const pathRef = useRef(path);
   pathRef.current = path;
   const ready = useRef(false);
+
+  useLayoutEffect(() => {
+    if (beforePaint) applyRef.current(location.pathname);
+  }, [beforePaint]);
 
   useEffect(() => {
     const onPop = () => {
@@ -93,7 +97,7 @@ export function useUrlSync(path: string, apply: (path: string) => void, hold = f
     };
     window.addEventListener('popstate', onPop);
     // First load: state comes from the URL; an unresolvable URL (someone else's server etc.) is corrected.
-    applyRef.current(location.pathname);
+    if (!beforePaint) applyRef.current(location.pathname);
     const id = window.setTimeout(() => {
       ready.current = true;
       if (location.pathname !== pathRef.current) history.replaceState({ prev: history.state?.prev ?? null }, '', pathRef.current);
@@ -102,7 +106,7 @@ export function useUrlSync(path: string, apply: (path: string) => void, hold = f
       window.removeEventListener('popstate', onPop);
       window.clearTimeout(id);
     };
-  }, []);
+  }, [beforePaint]);
 
   useEffect(() => {
     if (!ready.current || hold || backPending) return;

@@ -7,6 +7,17 @@ export interface Channel {
   name: string;
   kind: 'text' | 'voice';
   room: string;
+  /** Category id, null outside categories. */
+  category?: number | null;
+  /** The server's main text or voice channel: it cannot be deleted. */
+  base?: boolean;
+}
+
+export interface Category {
+  id: number;
+  name: string;
+  /** One of the two categories every server starts with. */
+  base?: 'text' | 'voice' | null;
 }
 
 export interface Server {
@@ -15,10 +26,36 @@ export interface Server {
   name: string;
   about: string;
   gradient: string;
+  bannerGradient?: string | null;
+  banner?: string | null;
+  avatar?: string | null;
+  ownerId?: number | null;
+  private?: boolean;
+  categories: Category[];
   channels: Channel[];
 }
 
+/** Base channels and categories without a name of their own show the default one in the reader's language. */
+export function localizeServer(s: Server): Server {
+  return {
+    ...s,
+    categories: (s.categories ?? []).map((g) => (g.name ? g : { ...g, name: g.base === 'voice' ? t('Голосовые каналы') : t('Текстовые каналы') })),
+    channels: s.channels.map((c) => (c.name ? c : { ...c, name: c.kind === 'voice' ? t('Основной войс') : t('Основной чат') })),
+  };
+}
+
 export type ServerId = Server['id'];
+
+/** Window event with a fresh copy of one server (a channel was added): the server list replaces it. */
+export const SERVER_UPDATED = 'oreol:server-updated';
+export const SERVER_DELETED = 'oreol:server-deleted';
+export const SERVER_LEFT = 'oreol:server-left';
+export const SERVER_NICKNAME_CHANGED = 'oreol:server-nickname-changed';
+export type ServerNicknameChange = { serverId: string; username: string; nickname: string };
+
+export function serverBackground(server: Pick<Server, 'avatar' | 'gradient'>) {
+  return server.avatar ? `url("${server.avatar}") center / cover no-repeat, ${server.gradient}` : server.gradient;
+}
 
 export interface ChatMessage {
   id: string | number;
@@ -45,6 +82,7 @@ export interface Reaction {
 export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '🤡', '🎉', '🙏'];
 
 export interface Attachment {
+  color?: string;
   id: number;
   url: string;
   w: number;

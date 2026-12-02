@@ -14,6 +14,7 @@ function read(): Set<string> {
 let muted = read();
 
 export const isMuted = (room: string) => muted.has(room);
+export const serverMuteKey = (id: string) => `server:${id}`;
 
 export function setMuted(room: string, on: boolean) {
   muted = new Set(muted);
@@ -35,4 +36,8 @@ const subscribe = (f: () => void) => {
 /** Muted rooms skip sounds and pop-ups for ordinary messages; mentions still come through. */
 export function useMuted(room: string | null | undefined) {
   return useSyncExternalStore(subscribe, () => !!room && muted.has(room));
+}
+
+export function useMutedRooms() {
+  return useSyncExternalStore(subscribe, () => muted);
 }

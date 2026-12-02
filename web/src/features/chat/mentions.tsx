@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { userByTag } from '../../shared/api';
 import { cleanText, handleOf, MENTION_ALL } from '../../shared/model';
 import { openProfile } from '../profile/profile';
+import { invitePreviewPath, openInviteLink } from '../servers/inviteLink';
 
 export const MENTION_EVENT = 'oreol:mention';
 
@@ -23,41 +24,69 @@ export function firstLink(text: string) {
   const m = text.match(URL_RE);
   return m ? linkHref(m[0]) : null;
 }
-function withLinks(text: string, keyBase: number): ReactNode[] {
+export function firstInvitePath(text: string) {
+  for (const match of text.matchAll(URL_RE)) {
+    const path = invitePreviewPath(linkHref(match[0]));
+    if (path) return path;
+  }
+  return null;
+}
+function withLinks(text: string, keyBase: number, paint: (start: number, end: number) => ReactNode): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(URL_RE)) {
     const i = m.index ?? 0;
-    if (i > last) out.push(text.slice(last, i));
+    const href = linkHref(m[0]);
+    if (i > last) out.push(paint(keyBase + last, keyBase + i));
     out.push(
       <a
         key={`l${keyBase + i}`}
         className="msg-link"
-        href={linkHref(m[0])}
+        href={href}
         target="_blank"
         rel="noopener noreferrer nofollow"
-        onClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          openInviteLink(e, invitePreviewPath(href));
+        }}
       >
-        {m[0]}
+        {paint(keyBase + i, keyBase + i + m[0].length)}
       </a>,
     );
     last = i + m[0].length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) out.push(paint(keyBase + last, keyBase + text.length));
   return out;
 }
-export function withMentions(text: string, myTag: string): ReactNode {
+export function withMentions(text: string, myTag: string, search = ''): ReactNode {
   text = cleanText(text);
+  const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const matches = escaped ? [...text.matchAll(new RegExp(escaped, 'giu'))] : [];
+  const paint = (start: number, end: number): ReactNode => {
+    const parts: ReactNode[] = [];
+    let at = start;
+    for (const match of matches) {
+      const from = Math.max(start, match.index!);
+      const to = Math.min(end, match.index! + match[0].length);
+      if (from >= to) continue;
+      if (at < from) parts.push(text.slice(at, from));
+      parts.push(<mark className="msg-search-match" key={from}>{text.slice(from, to)}</mark>);
+      at = to;
+    }
+    if (!parts.length) return text.slice(start, end);
+    if (at < end) parts.push(text.slice(at, end));
+    return <span key={start}>{parts}</span>;
+  };
   const out: ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(MENTION_RE)) {
     const start = (m.index ?? 0) + m[1].length;
-    if (start > last) out.push(...withLinks(text.slice(last, start), last));
+    if (start > last) out.push(...withLinks(text.slice(last, start), last, paint));
     const tag = m[2];
     if (MENTION_ALL.includes(tag.toLowerCase())) {
       out.push(
         <span key={start} className="mention me">
-          {tag}
+          {paint(start, start + tag.length)}
         </span>,
       );
       last = start + tag.length;
@@ -76,11 +105,11 @@ export function withMentions(text: string, myTag: string): ReactNode {
           openProfile(u.username, { inChat: true });
         }}
       >
-        {tag}
+        {paint(start, start + tag.length)}
       </span>,
     );
     last = start + tag.length;
   }
-  if (last < text.length) out.push(...withLinks(text.slice(last), last));
+  if (last < text.length) out.push(...withLinks(text.slice(last), last, paint));
   return out.length === 1 && typeof out[0] === 'string' ? out[0] : out;
 }

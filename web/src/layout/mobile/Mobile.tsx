@@ -4,8 +4,8 @@ import type { AppState } from '../../app/useAppState';
 import { STATUS_ITEMS } from '../../features/account/AccountMenu';
 import { presenceLine } from '../../features/account/status';
 import { ChatBody, PinnedButton } from '../../features/chat/ChatBody';
-import { ChatInfo } from '../../features/chat/ChatInfo';
-import { setMuted, useMuted } from '../../features/notifications/mute';
+import { ChatInfo, openChatSearch, useChatSearchActive } from '../../features/chat/ChatInfo';
+import { serverMuteKey, setMuted, useMuted } from '../../features/notifications/mute';
 import { TypingLine } from '../../features/chat/TypingLine';
 import { MENTION_EVENT } from '../../features/chat/mentions';
 import { chatUnread, UnreadBadge } from '../../features/chat/unread';
@@ -14,10 +14,12 @@ import { MemberRow } from '../../features/members/MemberRow';
 import { EDIT_PROFILE_EVENT, openProfile, ProfileDetails, setProfileOpener } from '../../features/profile/profile';
 import { ChannelList } from '../../features/servers/ChannelList';
 import { Rail } from '../../features/servers/Rail';
-import { ServerSettingsBody } from '../../features/settings/ServerSettings';
+import { LeaveServerButton, ServerSettingsBody } from '../../features/settings/ServerSettings';
+import { ServerPrivacyLock } from '../../features/servers/ServerCard';
 import { pressIcon } from '../../features/settings/SettingsScreen';
+import { springNavigate, springPointerDown } from '../../shared/ui/press';
 import { UserSettingsBody } from '../../features/settings/UserSettings';
-import { isServerSection, isUserSection, SERVER_NAV, USER_NAV, userSectionTitle, type ServerSection, type UserSection } from '../../features/settings/nav';
+import { canOpenServerSection, isServerSection, isUserSection, SERVER_NAV, USER_NAV, serverSectionTitle, userSectionTitle, type ServerSection, type UserSection } from '../../features/settings/nav';
 import { VoiceStage } from '../../features/voice/VoiceStage';
 import { Elapsed } from '../../features/voice/VoiceStatus';
 import { ChatsIcon, Icon, SlidersIcon, type IconName } from '../../shared/icons';
@@ -27,22 +29,31 @@ import { useEdgeSpring } from '../../shared/ui/edgeSpring';
 import { MobileCall, MobileCallPill, PILL_SPACE } from './MobileCall';
 import { Head } from './MobileHead';
 import { useServerSwipe } from './serverSwipe';
+import { sortServers, useServerOrder } from '../../features/servers/serverOrder';
 import { useStageSwipes } from './swipes';
 import { useJellyTabs, useSettled, useTabShadeClip } from './tabs';
 import { t } from '../../shared/i18n';
 
 type Tab = 'servers' | 'chats' | 'you';
 
+function springItem(run: () => void) {
+  return {
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => springPointerDown(e, e.currentTarget, .68),
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => springNavigate(e, run, .68),
+  };
+}
+
 /** Screen slide duration (chat, voice, members, settings); matches the CSS animation. */
 const SLIDE_MS = 220;
 export const SLIDE_IN_MS = 340;
 /** Pause after leaving the voice screen before the call widget comes in. */
 const CALL_AFTER_VOICE_MS = 300;
+const CALL_BEFORE_VOICE_MS = 220;
 
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: 'servers', get label() { return t('Серверы'); }, icon: 'servers' },
   { id: 'chats', get label() { return t('Чаты'); }, icon: 'oreol' },
-  { id: 'you', get label() { return t('Вы'); }, icon: 'users' },
+  { id: 'you', get label() { return t('Настройки'); }, icon: 'users' },
 ];
 
 const CHAT_MENU: { icon: IconName; label: string }[] = [
@@ -93,7 +104,7 @@ function SpringScroll(props: React.HTMLAttributes<HTMLDivElement>) {
   return <div ref={ref} {...props} />;
 }
 
-export function Mobile({ app }: { app: AppState }) {
+export function Mobile({ app, onCreateServer }: { app: AppState; onCreateServer: () => void }) {
   const stageRef = useRef<HTMLDivElement>(null);
   // The stage and its screens never scroll sideways; a focus or scroll into view could still shift them and the
   // screen then sat off by that much, with swipes measured from the wrong place.
@@ -142,6 +153,16 @@ export function Mobile({ app }: { app: AppState }) {
     },
   });
   const [open, setOpen] = useState<Channel | null>(null);
+  const [lastChannelByServer, setLastChannelByServer] = useState<Record<string, string>>({});
+  const openChannelId = app.server.channels.find((channel) => channel.room === open?.room)?.id;
+  const lastChannelId = lastChannelByServer[app.server.id];
+  const activeChannelId = openChannelId ?? app.server.channels.find((channel) => channel.id === lastChannelId)?.id
+    ?? app.textChannel?.id ?? app.server.channels[0]?.id ?? null;
+  useEffect(() => {
+    if (!openChannelId) return;
+    setLastChannelByServer((previous) => previous[app.server.id] === openChannelId
+      ? previous : { ...previous, [app.server.id]: openChannelId });
+  }, [app.server.id, openChannelId]);
   const [voiceChat, setVoiceChat] = useState(false);
   const [settings, setSettings] = useState<UserSection | null>(null);
   useEffect(() => {
@@ -151,7 +172,7 @@ export function Mobile({ app }: { app: AppState }) {
   }, []);
   const [members, setMembers] = useState(false);
   const [chatMenu, setChatMenu] = useState(false);
-  const [chatInfo, setChatInfo] = useState<{ search: boolean } | null>(null);
+  const [chatInfo, setChatInfo] = useState(false);
   const [settingsHome, setSettingsHome] = useState(false);
   const [serverHome, setServerHome] = useState(false);
   const [serverSection, setServerSection] = useState<ServerSection | null>(null);
@@ -172,13 +193,15 @@ export function Mobile({ app }: { app: AppState }) {
     srvQuiet.current = false;
   }
   const srvSwitch = tab === 'servers' && Date.now() - srvSwitchAt.current < 700;
+  const serverOrder = useServerOrder(`oreol.server-order.${app.me.id}`);
+  const swipeServers = sortServers(app.servers, serverOrder);
   const srvDir = useRef<1 | -1>(1);
   const prevSrv = useRef(app.server.id);
   /** Snapshot of the previous server's channel panel that slides away on top while the new one slides in. */
   const stackRef = useRef<HTMLDivElement>(null);
   const outgoing = useRef<{ node: HTMLElement; dir: 1 | -1 } | null>(null);
   if (prevSrv.current !== app.server.id) {
-    const ids = app.servers.map((x) => x.id);
+    const ids = swipeServers.map((x) => x.id);
     srvDir.current = ids.indexOf(app.server.id) >= ids.indexOf(prevSrv.current) ? 1 : -1;
     prevSrv.current = app.server.id;
     // During render the DOM still holds the old panel: copy it (with the offset where the finger released it).
@@ -221,11 +244,11 @@ export function Mobile({ app }: { app: AppState }) {
     const id = window.setTimeout(done, ms + 120);
     return () => window.clearTimeout(id);
   }, [app.server.id]);
-  const srvIdx = app.servers.findIndex((x) => x.id === app.server.id);
+  const srvIdx = swipeServers.findIndex((x) => x.id === app.server.id);
   useServerSwipe(stageRef, {
-    can: (dir) => !!app.servers[srvIdx + dir],
+    can: (dir) => srvIdx >= 0 && !!swipeServers[srvIdx + dir],
     go: (dir) => {
-      const next = app.servers[srvIdx + dir];
+      const next = swipeServers[srvIdx + dir];
       if (next) app.setServerId(next.id as ServerId);
     },
   });
@@ -256,6 +279,10 @@ export function Mobile({ app }: { app: AppState }) {
   const settingsOpen = [settingsHome, serverHome, !!settings, !!serverSection].filter(Boolean).length;
   const top = !!open || members || settingsOpen > 0;
   const settled = useSettled(top);
+  const initialCover = useRef(false);
+  useEffect(() => {
+    if (settled) initialCover.current = false;
+  }, [settled]);
   /** Voice opened from the widget over the current screens (chat, members, settings): they stay under it as they are. */
   const overVoice = useRef(false);
   // Only the top screen itself slides away (not a nested one such as the lobby chat inside voice or a settings section).
@@ -264,7 +291,7 @@ export function Mobile({ app }: { app: AppState }) {
     (leaving === 'voice' && !overVoice.current) ||
     leaving === 'members' ||
     (settingsOpen === 1 && (leaving === 'home' || leaving === 'shome' || leaving === 'ssec' || leaving === 'settings'));
-  const covered = top && settled && !leavingTop && !peek;
+  const covered = top && (settled || initialCover.current) && !leavingTop && !peek;
   const quiet = useRef(new Set<string>());
   const firstApply = useRef(true);
   const slide = (key: string) => (leaving === key ? ' m-slide out' : ' m-slide' + (quiet.current.has(key) ? ' m-quiet' : ''));
@@ -282,13 +309,18 @@ export function Mobile({ app }: { app: AppState }) {
   const under = (hidden: boolean, back: boolean) => ' m-under' + (hidden ? ' dim' : '') + (back ? ' back' : '');
   const underMain = under(top && !leavingTop, top && leavingTop);
   // Lobby chat over the voice stage: remove the stage only after the chat has fully slid in.
-  const vchatSettled = useSettled(voiceChat);
-  const showStage = !voiceChat || !vchatSettled || leaving === 'vchat';
+  const canViewVoiceChat = app.voice.state === 'connected' && app.voice.server === app.server.id && app.voice.channel === open?.room;
+  const voiceChatVisible = voiceChat && canViewVoiceChat;
+  useEffect(() => {
+    if (!canViewVoiceChat && voiceChat) setVoiceChat(false);
+  }, [canViewVoiceChat, voiceChat]);
+  const vchatSettled = useSettled(voiceChatVisible);
+  const showStage = !voiceChatVisible || !vchatSettled || leaving === 'vchat';
   /** The header switches on tap (both opening and Back) without waiting for the slide to end. */
-  const vchatShown = voiceChat && leaving !== 'vchat';
+  const vchatShown = voiceChatVisible && leaving !== 'vchat';
 
-  const voiceCh = (app.serverById(app.voice.server) ?? app.server).channels.find((c) => c.kind === 'voice') ?? app.voiceChannel;
-  const voiceName = voiceCh?.name ?? t('Голосовой');
+  // The voice channel we are in (the call widget opens it), else the one shown on this server.
+  const voiceCh = app.serverById(app.voice.server)?.channels.find((c) => c.room === app.voice.channel) ?? app.voiceChannel;
   const cardMember = card ? app.members.find((m) => m.username === card) : undefined;
 
   const [callMinPref, setCallMin] = useState(false);
@@ -318,6 +350,19 @@ export function Mobile({ app }: { app: AppState }) {
     return () => window.clearTimeout(id);
   }, [callHold]);
   const onOwnVoice = (!!open && open.kind === 'voice' && app.inVoiceHere) || (callHold && inCall);
+  const [callClosing, setCallClosing] = useState(false);
+  const callCloseTimer = useRef<number | undefined>();
+  useEffect(() => () => window.clearTimeout(callCloseTimer.current), []);
+  const afterCallCloses = (showVoice: () => void) => {
+    if (!inCall || onOwnVoice) return showVoice();
+    if (callCloseTimer.current !== undefined) return;
+    setCallClosing(true);
+    callCloseTimer.current = window.setTimeout(() => {
+      callCloseTimer.current = undefined;
+      showVoice();
+      setCallClosing(false);
+    }, CALL_BEFORE_VOICE_MS);
+  };
   const [callSize, setCallSize] = useState<{ h: number | null; drag: number | null }>({ h: null, drag: null });
   /**
    * Space taken by the widget at the top: its height when expanded, the strip under the pill when collapsed
@@ -332,7 +377,7 @@ export function Mobile({ app }: { app: AppState }) {
   const callH = callSize.h ?? 0;
   /** Animate the height only when the widget itself collapses, expands or leaves; on tab changes screens settle instantly. */
   const [callAnim, setCallAnim] = useState(false);
-  const animKey = `${inCall}:${callMin}:${onOwnVoice}`;
+  const animKey = `${inCall}:${callMin}:${onOwnVoice || callClosing}`;
   const lastAnimKey = useRef(animKey);
   useLayoutEffect(() => {
     if (lastAnimKey.current === animKey) return;
@@ -341,7 +386,7 @@ export function Mobile({ app }: { app: AppState }) {
     const id = window.setTimeout(() => setCallAnim(false), 560);
     return () => window.clearTimeout(id);
   }, [animKey]);
-  const callSpace = !inCall || onOwnVoice ? 0 : callSize.drag != null ? Math.max(pillSpace, callH + callSize.drag) : callMin ? pillSpace : callH;
+  const callSpace = !inCall || onOwnVoice || callClosing ? 0 : callSize.drag != null ? Math.max(pillSpace, callH + callSize.drag) : callMin ? pillSpace : callH;
   const ret = useRef<null | (() => void)>(null);
   const retChat = useRef(false);
   const [below, setBelow] = useState<Channel | null>(null);
@@ -386,7 +431,7 @@ export function Mobile({ app }: { app: AppState }) {
     }
     close('voice', back);
   };
-  const openVoice = (withChat = false, here = false) => {
+  const openVoice = (withChat = false, here = false) => afterCallCloses(() => {
     const onVoice = !!open && open.kind === 'voice';
     if (!onVoice && !here && !withChat) {
       ret.current = null;
@@ -436,16 +481,39 @@ export function Mobile({ app }: { app: AppState }) {
     setChatMenu(false);
     setVoiceChat(withChat);
     if (voiceCh) setOpen(voiceCh);
-  };
+  });
 
   const chatCh = open?.kind === 'text' ? open : open?.kind === 'voice' && below ? below : null;
+  const searchActive = useChatSearchActive(chatCh?.room);
   if (frozen.current && (!chatCh || (open?.kind === 'text' && app.general.room === frozen.current.room))) {
     if (chatCh) holdSub(frozen.current.sub);
     frozen.current = null;
   }
   const chat = frozen.current?.chat ?? app.general;
   const chatMuted = useMuted(chatCh?.room);
-  useEffect(() => setChatInfo(null), [chatCh?.room, open]);
+  const serverMuted = useMuted(serverMuteKey(app.server.id));
+  // Before paint, so the chat never shows the previous channel's messages under the new title.
+  useLayoutEffect(() => {
+    if (chatCh) app.pickChannel(chatCh);
+  }, [chatCh?.room]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (open?.kind === 'voice') app.pickChannel(open);
+  }, [open?.room]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Open screens hold a channel object: a renamed channel takes its new name, a deleted one closes.
+  useEffect(() => {
+    const fresh = (c: Channel) => app.servers.flatMap((s) => s.channels).find((x) => x.room === c.room);
+    if (open) {
+      const f = fresh(open);
+      if (!f) setOpen(null);
+      else if (f.name !== open.name) setOpen(f);
+    }
+    if (below) {
+      const f = fresh(below);
+      if (!f) setBelow(null);
+      else if (f.name !== below.name) setBelow(f);
+    }
+  }, [app.servers]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setChatInfo(false), [chatCh?.room, open]);
   const chatOffline = useLagged(!!chatCh && !chat.connected && !frozen.current, 700);
   const belowVoice = open?.kind === 'voice' && overVoice.current ? ' m-below' : '';
 
@@ -462,7 +530,10 @@ export function Mobile({ app }: { app: AppState }) {
   const applyRoute = (p: string) => {
     const r = parseRoute(p);
     const srv = r.name === 'server' ? app.serverById(r.sid) : undefined;
-    if (srv) app.setServerId(srv.id as ServerId);
+    if (srv && srv.id !== app.server.id) {
+      if (firstApply.current) srvQuiet.current = true;
+      app.setServerId(srv.id as ServerId);
+    }
     const ch = srv && r.name === 'server' ? srv.channels.find((c) => c.id === r.cid) ?? null : null;
     const sub = r.name === 'server' ? r.sub : undefined;
     const sec = r.name === 'server' || r.name === 'settings' ? r.section : undefined;
@@ -479,6 +550,7 @@ export function Mobile({ app }: { app: AppState }) {
     };
     if (firstApply.current) {
       firstApply.current = false;
+      initialCover.current = !!(want.open || want.members || want.serverHome || want.serverSection || want.settingsHome || want.settings);
       if (want.open) quiet.current.add(want.open.kind === 'voice' ? 'voice' : 'chat');
       if (want.voiceChat) quiet.current.add('vchat');
       if (want.members) quiet.current.add('members');
@@ -515,7 +587,7 @@ export function Mobile({ app }: { app: AppState }) {
     if (key && !leaving) close(key, apply);
     else apply();
   };
-  useUrlSync(path, applyRoute, leaving != null);
+  useUrlSync(path, applyRoute, leaving != null, true);
   const quietReady = useRef(false);
   useEffect(() => {
     // The first pass runs in the same commit as URL parsing while state is still empty; skip it.
@@ -540,7 +612,7 @@ export function Mobile({ app }: { app: AppState }) {
     >
       <MobileCall
         app={app}
-        gone={onOwnVoice}
+        gone={onOwnVoice || callClosing}
         min={callMin}
         onMin={() => setCallMin(true)}
         onOpen={() => openVoice()}
@@ -553,7 +625,7 @@ export function Mobile({ app }: { app: AppState }) {
           setCallMenu((m) => (m ? null : { top: r.bottom + 8, right: Math.max(12, window.innerWidth - r.right) }));
         }}
       />
-      <MobileCallPill app={app} shown={inCall && callMin && !onOwnVoice} onExpand={() => (land ? openVoice() : setCallMin(false))} />
+      <MobileCallPill app={app} shown={inCall && callMin && !onOwnVoice && !callClosing} onExpand={() => (land ? openVoice() : setCallMin(false))} />
       {callMenu && (
         <>
           <div className="popover-backdrop m-menu-backdrop" onClick={() => setCallMenu(null)} />
@@ -579,13 +651,15 @@ export function Mobile({ app }: { app: AppState }) {
           <Hold hold={holdUnder.current}>
           <h2 className="m-tab-title">{t('Серверы')}</h2>
           <div className="m-servers-row">
-          <Rail app={app} home={false} noHome onHome={() => setTab('chats')} onServer={(id: ServerId) => app.setServerId(id)} />
+          <Rail app={app} home={false} noHome onHome={() => setTab('chats')} onCreateServer={onCreateServer} onServer={(id: ServerId) => app.setServerId(id)} />
           <div className="srv-stack" ref={stackRef}>
           <aside className={'sidebar glass' + (srvSwitch ? ' srv-switch' : '')} data-srv-dir={srvDir.current === 1 ? 'next' : 'prev'}>
             <div key={app.server.id} className="srv-body">
             <div className="sidebar-head">
               <div className="grow srv-name">
-                <span key={app.server.id}>{app.server.name}</span>
+                {app.server.private && <ServerPrivacyLock size={18} />}
+                <span className="srv-name-text" key={app.server.id}>{app.server.name}</span>
+                {serverMuted && <span className="srv-muted" title={t('Уведомления выключены')}><Icon name="bell-off" size={17} /></span>}
                 <button type="button" className="icon-btn srv-arrow" title={t('Настройки сервера')} aria-label={t('Настройки сервера')} onClick={() => setServerHome(true)}>
                   <Icon name="chevron-down" size={18} />
                 </button>
@@ -598,10 +672,13 @@ export function Mobile({ app }: { app: AppState }) {
               <div key={app.server.id} className="srv-channels">
               <ChannelList
                 app={app}
-                active={null}
+                active={activeChannelId}
                 onOpen={(c) => {
-                  setOpen(c);
-                  if (c.kind === 'voice') app.joinVoice();
+                  if (c.kind === 'voice') afterCallCloses(() => {
+                    setOpen(c);
+                    app.joinVoice(c);
+                  });
+                  else setOpen(c);
                 }}
               />
               </div>
@@ -639,7 +716,8 @@ export function Mobile({ app }: { app: AppState }) {
                 role="radio"
                 aria-checked={app.status === st.id}
                 className={'m-item' + (app.status === st.id ? ' on' : '')}
-                onClick={() => app.setStatus(st.id)}
+                onPointerDown={(e) => springPointerDown(e, e.currentTarget, .75)}
+                onClick={(e) => springNavigate(e, () => app.setStatus(st.id), .75)}
               >
                 <i className={`m-dot status-${st.id}`} />
                 <span className="grow">{st.label}</span>
@@ -648,24 +726,24 @@ export function Mobile({ app }: { app: AppState }) {
             ))}
           </div>
           <div className="m-list glass">
-            <button className="m-item" onClick={() => setSettings('account-edit')}>
+            <button className="m-item" onPointerDown={(e) => springPointerDown(e, e.currentTarget, .75)} onClick={(e) => springNavigate(e, () => setSettings('account-edit'), .75)}>
               <Icon name="pencil" />
               <span className="grow">{t('Редактировать профиль')}</span>
               <Icon name="chevron-right" size={18} />
             </button>
-            <button className="m-item" onClick={() => setSettings('appearance')}>
+            <button className="m-item" onPointerDown={(e) => springPointerDown(e, e.currentTarget, .75)} onClick={(e) => springNavigate(e, () => setSettings('appearance'), .75)}>
               <Icon name="appearance" />
               <span className="grow">{t('Внешний вид')}</span>
               <Icon name="chevron-right" size={18} />
             </button>
-            <button className="m-item" onClick={() => setSettingsHome(true)}>
+            <button className="m-item" onPointerDown={(e) => springPointerDown(e, e.currentTarget, .75)} onClick={(e) => springNavigate(e, () => setSettingsHome(true), .75)}>
               <Icon name="settings" />
               <span className="grow">{t('Настройки')}</span>
               <Icon name="chevron-right" size={18} />
             </button>
           </div>
           <div className="m-list glass">
-            <button className="m-item danger" onClick={app.logout}>
+            <button className="m-item danger" onPointerDown={(e) => springPointerDown(e, e.currentTarget, .75)} onClick={(e) => springNavigate(e, app.logout, .75)}>
               <Icon name="logout" />
               <span className="grow">{t('Выйти')}</span>
             </button>
@@ -677,7 +755,7 @@ export function Mobile({ app }: { app: AppState }) {
       <nav ref={navRef} className={'tabbar glass' + underMain}>
         <span ref={gliderRef} className="tab-glider" aria-hidden="true" />
         {TABS.map((t) => (
-          <button key={t.id} className={'tab' + (tab === t.id ? ' on' : '') + (hop === t.id ? ' hop' : '')} onClick={() => pickTab(t.id)}>
+          <button key={t.id} className={'tab' + (tab === t.id ? ' on' : '') + (hop === t.id ? ' hop' : '')} {...springItem(() => pickTab(t.id))}>
             <span className="tab-ico">
               {t.id === 'you' ? (
                 <Avatar name={app.name} size={27} />
@@ -697,11 +775,11 @@ export function Mobile({ app }: { app: AppState }) {
           <Head
             title={chatCh.name}
             icon="chats"
-            onTitle={() => setChatInfo({ search: false })}
+            onTitle={() => setChatInfo(true)}
             onBack={() => close('chat', () => setOpen(null))}
             actions={
               <>
-                <button className="icon-btn" title={t('Поиск')} aria-label={t('Поиск')} onClick={() => setChatInfo({ search: true })}>
+                <button className="icon-btn chat-search-toggle" data-spring-nav title={t('Поиск')} aria-label={t('Поиск')} aria-pressed={searchActive} onClick={(e) => springNavigate(e, () => openChatSearch(chatCh.room))}>
                   <Icon name="search" />
                 </button>
                 <button className={'icon-btn' + (chatMenu ? ' active' : '')} title={t('Ещё')} aria-label={t('Ещё')} aria-expanded={chatMenu} onClick={() => setChatMenu((v) => !v)}>
@@ -768,8 +846,7 @@ export function Mobile({ app }: { app: AppState }) {
           channel={chatCh}
           full
           screen={slide('info')}
-          startSearch={chatInfo.search}
-          onClose={() => close('info', () => setChatInfo(null))}
+          onClose={() => close('info', () => setChatInfo(false))}
         />
       )}
 
@@ -807,8 +884,11 @@ export function Mobile({ app }: { app: AppState }) {
             actions={
               vchatShown ? (
                 <PinnedButton chat={app.lobby} />
-              ) : (
-                <button className="icon-btn has-badge" title={t('Чат канала')} aria-label={t('Чат канала')} onClick={(e) => { e.currentTarget.blur(); setVoiceChat(true); }}>
+              ) : canViewVoiceChat && (
+                <button className="icon-btn has-badge" data-spring-nav title={t('Чат канала')} aria-label={t('Чат канала')} onClick={(e) => {
+                  e.currentTarget.blur();
+                  springNavigate(e, () => setVoiceChat(true));
+                }}>
                   <Icon name="chats" />
                   <UnreadBadge n={chatUnread(app, app.lobby)} className="corner" rooms={[app.lobby.room]} />
                 </button>
@@ -819,7 +899,7 @@ export function Mobile({ app }: { app: AppState }) {
           <div className={'m-voice' + (showStage ? '' : ' covered')} aria-hidden={showStage ? undefined : true}>
             <VoiceStage app={app} mobile />
           </div>
-          {voiceChat && (
+          {voiceChatVisible && (
             <div className={'m-voice-chat' + slide('vchat')}>
               <ChatBody app={app} chat={app.lobby} channel={open} compact />
             </div>
@@ -841,7 +921,7 @@ export function Mobile({ app }: { app: AppState }) {
                 name={m.username}
                 me={m.username === app.name}
                 status={m.status}
-                sub={app.voiceUsers.some((v) => v.identity === m.username) ? t('В голосовом · {0}', { 0: voiceName }) : presenceLine(m.status, m.lastSeen)}
+                sub={app.voiceWhere(m.username) ? t('В голосовом · {0}', { 0: app.voiceWhere(m.username)!.name }) : presenceLine(m.status, m.lastSeen)}
                 onClick={() => openProfile(m.username)}
               />
             ))}
@@ -864,9 +944,11 @@ export function Mobile({ app }: { app: AppState }) {
 
       {card && (
         <MemberCard
+          app={app}
           key={card}
           sheet
-          serverIcon={{ short: app.server.short, gradient: app.server.gradient }}
+          serverIcon={app.server}
+          serverOwner={cardMember?.serverOwner}
           onCall={() => app.notify(t('Личные звонки скоро будут'))}
           name={card}
           me={card === app.name}
@@ -875,7 +957,7 @@ export function Mobile({ app }: { app: AppState }) {
           serverName={app.server.name}
           since={cardMember?.joinedAt ? new Date(cardMember.joinedAt) : new Date()}
           onClose={() => setCard(null)}
-          full={<ProfileDetails app={app} name={card} onClose={() => setCard(null)} />}
+          full={(nicknameEditor) => <ProfileDetails app={app} name={card} sheetSince={cardMember?.joinedAt ?? ''} nicknameEditor={nicknameEditor} onClose={() => setCard(null)} />}
           onProfile={() => {
             const mine = card === app.name;
             setCard(null);
@@ -899,25 +981,29 @@ export function Mobile({ app }: { app: AppState }) {
             <div className="overline m-group-title">{t('Настройки пользователя')}</div>
             <div className="m-list glass">
               {USER_NAV.slice(0, USER_NAV.findIndex((x) => x.group)).map((n) => (
-                <button key={n.id} className="m-item" onClick={() => setSettings(n.id)}>
-                  <Icon name={n.icon} />
-                  <span className="grow">{n.label}</span>
-                  <Icon name="chevron-right" size={18} />
-                </button>
+                <div className="m-settings-row" key={n.id}>
+  <button className="m-item" {...springItem(() => setSettings(n.id))}>
+                    <Icon name={n.icon} />
+                    <span className="grow">{n.label}</span>
+                    <Icon name="chevron-right" size={18} />
+                  </button>
+                </div>
               ))}
             </div>
             <div className="overline m-group-title">{t('Приложение')}</div>
             <div className="m-list glass">
               {USER_NAV.slice(USER_NAV.findIndex((x) => x.group)).map((n) => (
-                <button key={n.id} className="m-item" onClick={() => setSettings(n.id)}>
-                  <Icon name={n.icon} />
-                  <span className="grow">{n.label}</span>
-                  <Icon name="chevron-right" size={18} />
-                </button>
+                <div className="m-settings-row" key={n.id}>
+  <button className="m-item" {...springItem(() => setSettings(n.id))}>
+                    <Icon name={n.icon} />
+                    <span className="grow">{n.label}</span>
+                    <Icon name="chevron-right" size={18} />
+                  </button>
+                </div>
               ))}
             </div>
             <div className="m-list glass">
-              <button className="m-item danger" onClick={app.logout}>
+              <button className="m-item danger" {...springItem(app.logout)}>
                 <Icon name="logout" />
                 <span className="grow">{t('Выйти')}</span>
               </button>
@@ -932,40 +1018,51 @@ export function Mobile({ app }: { app: AppState }) {
           <Head title={t('Настройки сервера')} onBack={() => close('shome', () => setServerHome(false))} />
           <SpringScroll className="m-settings-home">
             <div className="m-list glass">
-              {SERVER_NAV.filter((n) => !n.group && n.id !== 'moderation').map((n) => (
-                <button
-                  key={n.id}
-                  className="m-item"
-                  data-ico={n.icon}
-                  onClick={(e) => {
-                    pressIcon(e.currentTarget);
-                    setServerSection(n.id);
-                  }}
-                >
-                  <span className="si">{n.icon === 'settings' ? <SlidersIcon /> : n.icon === 'chats' ? <ChatsIcon /> : <Icon name={n.icon} />}</span>
-                  <span className="grow">{n.label}</span>
-                  <Icon name="chevron-right" size={18} />
-                </button>
+              {SERVER_NAV.filter((n) => !n.group && n.id !== 'moderation' && canOpenServerSection(n.id, app.server, app.me.id)).map((n) => (
+                <div className="m-settings-row" key={n.id}>
+  <button
+
+                    className="m-item"
+                    data-ico={n.icon}
+                    onPointerDown={(e) => springPointerDown(e, e.currentTarget, .68)}
+                    onClick={(e) => {
+                      pressIcon(e.currentTarget);
+                      springNavigate(e, () => setServerSection(n.id), .68);
+                    }}
+                  >
+                    <span className="si">{n.icon === 'settings' ? <SlidersIcon /> : n.icon === 'chats' ? <ChatsIcon /> : <Icon name={n.icon} />}</span>
+                    <span className="grow">{n.label}</span>
+                    <Icon name="chevron-right" size={18} />
+                  </button>
+                </div>
               ))}
             </div>
+            {canOpenServerSection('moderation', app.server, app.me.id) && <>
             <div className="overline m-group-title">{t('Модерация')}</div>
             <div className="m-list glass">
               {SERVER_NAV.filter((n) => n.group || n.id === 'moderation').map((n) => (
-                <button
-                  key={n.id}
-                  className="m-item"
-                  data-ico={n.icon}
-                  onClick={(e) => {
-                    pressIcon(e.currentTarget);
-                    setServerSection(n.id);
-                  }}
-                >
-                  <span className="si">{n.icon === 'settings' ? <SlidersIcon /> : n.icon === 'chats' ? <ChatsIcon /> : <Icon name={n.icon} />}</span>
-                  <span className="grow">{n.label}</span>
-                  <Icon name="chevron-right" size={18} />
-                </button>
+                <div className="m-settings-row" key={n.id}>
+  <button
+
+                    className="m-item"
+                    data-ico={n.icon}
+                    onPointerDown={(e) => springPointerDown(e, e.currentTarget, .68)}
+                    onClick={(e) => {
+                      pressIcon(e.currentTarget);
+                      springNavigate(e, () => setServerSection(n.id), .68);
+                    }}
+                  >
+                    <span className="si">{n.icon === 'settings' ? <SlidersIcon /> : n.icon === 'chats' ? <ChatsIcon /> : <Icon name={n.icon} />}</span>
+                    <span className="grow">{n.label}</span>
+                    <Icon name="chevron-right" size={18} />
+                  </button>
+                </div>
               ))}
             </div>
+            </>}
+            {app.server.ownerId !== app.me.id && <div className="m-list glass">
+              <LeaveServerButton key={app.server.id} app={app} mobile />
+            </div>}
           </SpringScroll>
           </Hold>
         </div>
@@ -974,9 +1071,9 @@ export function Mobile({ app }: { app: AppState }) {
       {serverSection && (
         <div className={'m-settings' + belowVoice + slide('ssec')}>
           <Hold hold={holdUnder.current}>
-          <Head title={SERVER_NAV.find((n) => n.id === serverSection)?.label ?? t('Сервер')} fromTitle={t('Настройки сервера')} onBack={() => close('ssec', () => setServerSection(null))} />
+          <Head title={serverSectionTitle(serverSection)} swapKey={serverSection} fromTitle={t('Настройки сервера')} onBack={() => serverSection === 'overview-edit' ? setServerSection('overview') : close('ssec', () => setServerSection(null))} />
           <SpringScroll className="settings-body" style={{ overflowY: 'auto' }}>
-            <ServerSettingsBody app={app} section={serverSection} />
+            <ServerSettingsBody app={app} section={serverSection} onSection={setServerSection} />
           </SpringScroll>
           </Hold>
         </div>

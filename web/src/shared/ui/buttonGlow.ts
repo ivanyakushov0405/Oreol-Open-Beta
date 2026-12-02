@@ -2,18 +2,21 @@
 const BUTTONS = 'button, [role="button"], a.btn';
 /** No glow on tabs, list and menu rows (settings sections, members, channels), the channel and member panels, the shared servers list in a profile, and text buttons without a fill. */
 const NO_GLOW =
-  '[role="tab"], [role="tablist"], .tabbar, .m-item, .nav-item, [role^="menuitem"], .member, .member-row, .channel, .link-btn, .btn-ghost, .sidebar, aside.members, .pm-shared-wrap, .mc-server';
+  '[role="tab"], [role="tablist"], .tabbar, .ch-kind, .m-item, .nav-item, [role^="menuitem"], .member, .member-row, .channel, .link-btn, .btn-ghost, .sidebar, aside.members, .pm-shared-wrap, .mc-server';
 /** The message context menu keeps the glow on every item, over the rules above. */
 const ALWAYS_GLOW = '.msg-menu';
+const SHARED_FILL = '.server-invite-button-group > button';
 /** Filled colored buttons (blue, red) get a slightly brighter glow: the soft one is lost on a saturated fill. */
-const COLORED = '.btn-primary, .mc-btn.primary, .send-btn, .btn-danger-solid, .ctrl.leave';
+const COLORED = '.btn-primary, .mc-btn.primary, .send-btn, .btn-danger-solid, .ctrl.leave, .btn-hold';
 /** Pictures inside a button (a theme preview) stay clear: the glow is cut out over them. */
 const PICTURE = '.preview';
+
+const CLEAR = /^(transparent|rgba\(0, 0, 0, 0\))$/;
 
 /** A button with neither a fill nor an image behind it (a link-like button) gets no glow either. */
 function bare(el: HTMLElement) {
   const cs = getComputedStyle(el);
-  return cs.backgroundImage === 'none' && /^(transparent|rgba\(0, 0, 0, 0\))$/.test(cs.backgroundColor);
+  return cs.backgroundImage === 'none' && CLEAR.test(cs.backgroundColor);
 }
 
 /**
@@ -29,23 +32,43 @@ export function initButtonGlow() {
   let cur: HTMLElement | null = null;
   let pic: HTMLElement | null = null;
   let picMask = '';
+  let px = 0;
+  let py = 0;
+  let pointerId = -1;
+  let watch = 0;
   const hide = () => {
     cur = null;
     glow.classList.remove('on');
+    cancelAnimationFrame(watch);
+    watch = 0;
+  };
+  // A button can go away or get covered with no mouse move (a dialog closing on Escape or opening over it).
+  const check = () => {
+    watch = 0;
+    if (!cur) return;
+    const top = document.elementFromPoint(px, py);
+    const captured = cur.matches('.btn-hold.holding:not(.done)') && cur.hasPointerCapture(pointerId);
+    if (!cur.isConnected || cur.matches(':disabled') || (!captured && (!top || !cur.contains(top)))) return hide();
+    watch = requestAnimationFrame(check);
   };
   document.addEventListener(
     'pointermove',
     (e) => {
       if (e.pointerType !== 'mouse') return;
+      pointerId = e.pointerId;
+      px = e.clientX;
+      py = e.clientY;
       const b = (e.target as Element | null)?.closest?.<HTMLElement>(BUTTONS);
       if (!b || (b as HTMLButtonElement).disabled) return hide();
       const always = !!b.closest(ALWAYS_GLOW);
       if (!always && b.closest(NO_GLOW)) return hide();
       if (b !== cur) {
-        if (!always && bare(b)) return hide();
+        if (!always && !b.matches(SHARED_FILL) && bare(b)) return hide();
         cur = b;
         glow.style.borderRadius = getComputedStyle(b).borderRadius;
         glow.classList.toggle('strong', b.matches(COLORED));
+        const style = getComputedStyle(b);
+        glow.style.setProperty('--glow-text', b.matches('.ci-action') ? style.getPropertyValue('--text-primary') : style.color);
         pic = b.querySelector<HTMLElement>(PICTURE);
         picMask = '';
         if (pic) {
@@ -69,6 +92,7 @@ export function initButtonGlow() {
       glow.style.setProperty('--gx', `${e.clientX - r.left}px`);
       glow.style.setProperty('--gy', `${e.clientY - r.top}px`);
       glow.classList.add('on');
+      if (!watch) watch = requestAnimationFrame(check);
     },
     { passive: true },
   );
@@ -78,5 +102,8 @@ export function initButtonGlow() {
   window.addEventListener('blur', hide);
   // A press hides it until the mouse moves again: the layer does not follow a button's press spring (the ring grew
   // past it and left a gap) or a screen sliding away after the click (the glow stayed behind on the empty spot).
-  document.addEventListener('pointerdown', hide, true);
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button === 0 && cur?.matches('.btn-hold') && cur.contains(e.target as Node)) return;
+    hide();
+  }, true);
 }

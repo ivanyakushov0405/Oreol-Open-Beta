@@ -4,7 +4,7 @@
     {
       "name": "backend",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["main.py"],
+      "runtimeArgs": ["-m", "backend.main"],
       "port": 8000
     },
     {

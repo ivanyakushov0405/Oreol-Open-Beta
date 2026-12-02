@@ -4,18 +4,36 @@ import { paths } from '../../app/router';
 import type { AppState } from '../../app/useAppState';
 import { Icon, type IconName } from '../../shared/icons';
 import { haptic } from '../../shared/haptic';
-import { easeOut, scrollEase } from '../../shared/scroll';
+import { easeOut } from '../../shared/scroll';
 import { Avatar } from '../../shared/ui/Avatar';
-import { firstPhotoUrl, previewText, REACTIONS, type Channel, type ChatMessage } from '../../shared/model';
+import { firstPhotoUrl, previewText, REACTIONS, serverBackground, type Channel, type ChatMessage } from '../../shared/model';
 import { DisplayName } from '../members/Nick';
 import { openProfile } from '../profile/profile';
 import { useOpenChat } from '../notifications/notifications';
 import { Composer } from './Composer';
+import { CHAT_SEARCH, ChatSearchResults, setChatSearchActive } from './ChatInfo';
 import { MessageList } from './MessageList';
 import { copyPhoto, prefetchPhoto, savePhoto, touchDevice } from './Photos';
 import { dateFormat, plural, t } from '../../shared/i18n';
+import { firstInvitePath } from './mentions';
+import { loadInvitePreview } from '../servers/inviteLink';
+import type { ServerInvitePreview } from '../servers/ServerCard';
 
 type Chat = AppState['general'];
+
+function usePinnedInvite(token: string | null) {
+  const [result, setResult] = useState<{ token: string; preview?: ServerInvitePreview; error?: string }>();
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    void loadInvitePreview(token).then(
+      (preview) => { if (active) setResult({ token, preview }); },
+      (err: Error) => { if (active) setResult({ token, error: err.message }); },
+    );
+    return () => { active = false; };
+  }, [token]);
+  return result?.token === token ? result : undefined;
+}
 type Id = number | string;
 
 export function PinnedButton({ chat, className = 'icon-btn' }: { chat: Chat; className?: string }) {
@@ -474,8 +492,8 @@ function Modal({ title, children, onClose }: { title: string; children: ReactNod
 
 const msgs = (n: number) => plural(n, 'сообщение', 'сообщения', 'сообщений');
 
-/** The selection actions in the composer's place and shape, so the list keeps running under it. */
-function SelectBar({ children }: { children: ReactNode }) {
+/** The chat list keeps running under the bar in the composer's place. */
+function ChatModeBar({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -515,13 +533,41 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
   const [del, setDel] = useState<Id[] | null>(null);
   const [fwd, setFwd] = useState<Id[] | null>(null);
   const [focus, setFocus] = useState<{ id: Id; n: number } | null>(null);
+  const [sent, setSent] = useState<{ room: string }>();
   const pinnedView = chat.view === 'pinned';
+  const [search, setSearch] = useState<{ room: string; query: string } | null>(null);
+  const searching = search?.room === channel.room && !pinnedView && selected === null;
+  useLayoutEffect(() => {
+    setChatSearchActive(channel.room, searching);
+    return () => setChatSearchActive(channel.room, false);
+  }, [channel.room, searching]);
+  const showingResults = searching && !!search.query.trim();
+  useLayoutEffect(() => {
+    if (pinnedView || selected !== null) setSearch(null);
+  }, [pinnedView, selected !== null]);
+  const modeBarOpen = pinnedView || selected !== null || searching;
+  useEffect(() => {
+    const open = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== channel.room) return;
+      setSelected(null);
+      chat.setView('all');
+      setSearch((current) => current?.room === channel.room ? null : { room: channel.room, query: '' });
+    };
+    window.addEventListener(CHAT_SEARCH, open);
+    return () => window.removeEventListener(CHAT_SEARCH, open);
+  }, [channel.room, chat.setView]);
+  const lastComposerMode = useRef({ room: channel.room, modeBarOpen });
+  const returningToComposer = !modeBarOpen && lastComposerMode.current.modeBarOpen && lastComposerMode.current.room === channel.room;
+  useLayoutEffect(() => {
+    lastComposerMode.current = { room: channel.room, modeBarOpen };
+  }, [channel.room, modeBarOpen]);
 
   useEffect(() => {
     setMenu(null);
     setReply(null);
     setEditing(null);
     setSelected(null);
+    setSearch(null);
     setDel(null);
     setFwd(null);
   }, [channel.room]);
@@ -596,24 +642,19 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
     jumpDone = req.n;
     setFocus({ id: req.id, n: Date.now() });
   }, [chat.jumpReq]);
-  /** Once the select bar has replaced the input, bring the chosen message to the middle of what stays visible. */
-  const centerRow = (id: Id) =>
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        const root = rootRef.current;
-        const el = root?.querySelector<HTMLElement>('.chat-scroll');
-        const row = el?.querySelector<HTMLElement>(`:scope > [data-mid="${CSS.escape(String(id))}"]`);
-        if (!root || !el || !row) return;
-        const box = el.getBoundingClientRect();
-        const bar = root.querySelector<HTMLElement>(':scope > .composer');
-        const bottom = bar ? Math.min(box.bottom, bar.getBoundingClientRect().top) : box.bottom;
-        // On the phone the list also runs under the screen head.
-        const head = root.closest('.m-full')?.querySelector<HTMLElement>(':scope > .m-head');
-        const top = head ? Math.max(box.top, head.getBoundingClientRect().bottom) : box.top;
-        const r = row.getBoundingClientRect();
-        scrollEase(el, el.scrollTop + r.top + r.height / 2 - (top + bottom) / 2);
-      }),
-    );
+  const selectionAnchor = useRef<{ id: Id; top: number } | null>(null);
+  const selectionRow = (id: Id) => {
+    const list = rootRef.current?.querySelector<HTMLElement>('.chat-scroll');
+    const row = list?.querySelector<HTMLElement>(`:scope > [data-mid="${CSS.escape(String(id))}"]`);
+    return { list, row };
+  };
+  useLayoutEffect(() => {
+    const point = selectionAnchor.current;
+    selectionAnchor.current = null;
+    if (!selected || !point) return;
+    const { list, row } = selectionRow(point.id);
+    if (list && row) list.scrollTop += row.getBoundingClientRect().top - point.top;
+  }, [selected]);
   const toggle = (m: ChatMessage) =>
     setSelected((s) => {
       const next = new Set(s ?? []);
@@ -640,8 +681,9 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
   // Pin notes and the pinned list are not selectable: no multi-select there.
   const selectItem = (m: ChatMessage): MenuItem[] =>
     pinnedView || m.sys ? [] : [{ icon: 'check', label: t('Выделить'), run: () => {
+            const { row } = selectionRow(m.id);
+            selectionAnchor.current = row ? { id: m.id, top: row.getBoundingClientRect().top } : null;
             setSelected(new Set([String(m.id)]));
-            centerRow(m.id);
           } }];
   const menuItems = (m: ChatMessage, photo?: string): MenuItem[] => {
     if (m.sys) {
@@ -719,9 +761,8 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
   // Read up to the newest message that has been on screen, so leaving halfway keeps the rest unread.
   const seen = useRef(0);
   const onSeen = (id: number) => {
-    if (id <= seen.current) return;
-    seen.current = id;
-    if (document.visibilityState === 'visible') chat.markRead(id);
+    seen.current = Math.max(seen.current, id);
+    if (document.visibilityState === 'visible') chat.markRead(seen.current);
   };
   useEffect(() => {
     seen.current = 0;
@@ -741,13 +782,24 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
   // and everything below jumped a frame later.
   // If everything was read and the chat is visible, the mark follows new messages:
   // a message arriving in an open chat is already read and needs no divider.
-  const [mark, setMark] = useState<{ room: string; id: number; line: boolean } | null>(null);
+  const [mark, setMark] = useState<{ room: string; id: number; line: boolean; closingAt?: number } | null>(null);
+  const newClosing = !!mark?.line && mark.room === channel.room && mark.closingAt === Number(lastId);
+  useEffect(() => {
+    if (!mark?.line || mark.room !== channel.room || !lastId || chat.myRead < Number(lastId)) return;
+    const timer = window.setTimeout(() => {
+      setMark((current) => current !== mark ? current : newClosing
+        ? { room: mark.room, id: Number(lastId), line: false }
+        : { ...mark, closingAt: Number(lastId) });
+    }, newClosing ? 280 : 10_000);
+    return () => window.clearTimeout(timer);
+  }, [mark, channel.room, lastId, chat.myRead, newClosing]);
   let newAfter = mark?.room === channel.room ? mark.id : 0;
   // Taken from fresh history only: a cached list or stale read mark put the line in the wrong place.
   if (mark?.room !== channel.room && chat.room === channel.room && chat.synced) {
     newAfter = chat.myRead;
     const line = chat.messages.some((m) => !m.sys && m.user !== me && Number(m.id) > chat.myRead);
-    setMark({ room: channel.room, id: chat.myRead, line });
+    if (line && !newAfter) newAfter = -1;
+    setMark({ room: channel.room, id: newAfter, line });
   } else if (mark && mark.room === channel.room && !mark.line && Number(lastId) > mark.id) {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
       newAfter = Number(lastId);
@@ -769,7 +821,7 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
     if (pinIdx < 0) pinIdx = 0;
   }
   const shownPin = pinIdx >= 0 ? pins[pinIdx] : null;
-  const showBanner = !!shownPin && !pinnedView && !selected;
+  const showBanner = !!shownPin && !pinnedView && !selected && !searching;
   const isOnScreen = (id: Id) => {
     const root = rootRef.current;
     const scroll = root?.querySelector<HTMLElement>('.chat-scroll');
@@ -792,6 +844,9 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
   };
   // Numbered in order: the oldest pin is #1.
   const pinNo = pinIdx + 1;
+  const pinInvite = shownPin?.content ? firstInvitePath(shownPin.content) : null;
+  const invitation = usePinnedInvite(showBanner ? pinInvite : null);
+  const inviteServer = invitation?.preview?.card;
   const banner = showBanner ? (
     <div className="pin-banner">
       {pins.length > 4 ? (
@@ -808,12 +863,19 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
           ))}
         </span>
       ) : null}
-      {firstPhotoUrl(shownPin.attachments) && (
+      {!pinInvite && firstPhotoUrl(shownPin.attachments) && (
         <img className="rq-thumb pb-thumb" src={firstPhotoUrl(shownPin.attachments)} alt="" draggable={false} onClick={openPin} />
+      )}
+      {inviteServer && (
+        <span className="rq-thumb pb-thumb pb-invite-avatar" aria-hidden="true" style={{ background: serverBackground(inviteServer) }} onClick={openPin}>
+          {!inviteServer.avatar && inviteServer.short}
+        </span>
       )}
       <button type="button" className="pb-body" onClick={openPin} title={t('Перейти к сообщению')}>
         <b>{t('Закреплённое сообщение')}</b>
-        <span>
+        {pinInvite ? <span>{invitation?.error ?? (inviteServer
+          ? t('Приглашение на сервер: {0}', { 0: inviteServer.name })
+          : t('Загружаем приглашение…'))}</span> : <span>
           {shownPin.fwd ? (
             <>
               {t('Переслано от ')}
@@ -831,7 +893,7 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
             </>
           ) : null}
           {previewText(shownPin)}
-        </span>
+        </span>}
       </button>
       <button type="button" className="icon-btn pb-unpin" title={t('Открепить')} aria-label={t('Открепить сообщение')} onClick={() => chat.pin(shownPin.id, false)}>
         <Icon name="pin-off" size={18} />
@@ -842,10 +904,16 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
   return (
     <div ref={rootRef} className={cls + (selected ? ' is-selecting' : '') + (showBanner ? ' with-pin' : '')}>
       {banner}
-      <MessageList
+      {showingResults ? (
+        <ChatSearchResults room={channel.room} value={search.query} me={me} go={(id) => {
+          setSearch(null);
+          jump(id);
+        }} />
+      ) : <MessageList
         key={pinnedView ? 'pinned' : 'all'}
         messages={list}
         room={channel.room}
+        sent={!pinnedView && sent?.room === channel.room ? sent : undefined}
         me={me}
         more={!pinnedView && chat.hasMore}
         loadingOlder={chat.loadingOlder}
@@ -858,8 +926,8 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
             </>
           ) : (
             <>
-              <b>{chat.connected ? t('Добро пожаловать в {0}', { 0: title }) : t('Подключаемся к чату…')}</b>
-              {chat.connected && t('Сообщений пока нет. Напишите первым')}
+              <b>{chat.connected || chat.known ? t('Добро пожаловать в {0}', { 0: title }) : t('Подключаемся к чату…')}</b>
+              {(chat.connected || chat.known) && t('Сообщений пока нет. Напишите первым')}
             </>
           )
         }
@@ -881,17 +949,18 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
         readUpTo={readUpTo}
         myRead={pinnedView ? undefined : chat.myRead}
         newAfter={pinnedView ? 0 : newAfter}
-        ready={pinnedView || chat.synced}
+        newClosing={!pinnedView && newClosing}
+        ready={pinnedView || chat.synced || (chat.known && !chat.messages.length)}
         onView={setViewPin}
         onSeen={pinnedView ? undefined : onSeen}
         onNewBelow={
           pinnedView
             ? undefined
-            : (id) => setMark((m) => (m && m.room === channel.room && (!m.line || m.id < id) ? { ...m, id, line: true } : m))
+            : (id) => setMark((m) => (m && m.room === channel.room && !m.line ? { ...m, id: id || -1, line: true } : m))
         }
-      />
+      />}
       {selected ? (
-        <SelectBar>
+        <ChatModeBar>
           <button type="button" className="round" title={t('Отменить выделение')} onClick={() => setSelected(null)}>
             <Icon name="close" />
           </button>
@@ -910,17 +979,39 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
             <Icon name="trash" />
           </button>
           </div>
-        </SelectBar>
-      ) : pinnedView ? (
-        <div className="composer pinned-bar">
-          <Icon name="pin-fill" size={18} />
-          <span className="sb-count">{t('Закреплённые · ')}{chat.pinned.length}</span>
-          <button className="btn-chip" onClick={() => chat.setView('all')}>
-            {t('К чату')}
+        </ChatModeBar>
+      ) : searching ? (
+        <ChatModeBar>
+          <button type="button" className="round" title={t('К чату')} aria-label={t('К чату')} onClick={() => setSearch(null)}>
+            <Icon name="close" />
           </button>
-        </div>
+          <div className="field sb-field chat-search-field">
+            <Icon name="search" className="sb-pin" size={18} />
+            <input autoFocus value={search.query} placeholder={t('Поиск по чату')} aria-label={t('Поиск по чату')}
+              maxLength={100} enterKeyHint="search" onChange={(e) => setSearch({ room: channel.room, query: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') { e.stopPropagation(); setSearch(null); }
+                if (e.key === 'Enter') e.preventDefault();
+              }} />
+            {search.query && <button type="button" className="sb-act" aria-label={t('Очистить поиск')}
+              onPointerDown={(e) => e.preventDefault()} onClick={() => setSearch({ room: channel.room, query: '' })}>
+              <Icon name="close" size={18} />
+            </button>}
+          </div>
+        </ChatModeBar>
+      ) : pinnedView ? (
+        <ChatModeBar>
+          <button type="button" className="round" title={t('К чату')} aria-label={t('К чату')} onClick={() => chat.setView('all')}>
+            <Icon name="close" />
+          </button>
+          <div className="field sb-field">
+            <Icon name="pin-fill" className="sb-pin" size={18} />
+            <span className="sb-count">{t('Закреплённые · ')}{chat.pinned.length}</span>
+          </div>
+        </ChatModeBar>
       ) : (
         <Composer
+          animateReturn={returningToComposer}
           placeholder={compact ? t('Сообщение') : t('Написать в {0}', { 0: title })}
           bar={bar}
           seed={seed}
@@ -939,7 +1030,10 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
               return true;
             }
             const ok = chat.send(text, reply?.id ?? null, photos);
-            if (ok) setReply(null);
+            if (ok) {
+              setReply(null);
+              setSent({ room: channel.room });
+            }
             return ok;
           }}
           onTyping={chat.notifyTyping}
@@ -1002,8 +1096,8 @@ export function ChatBody({ app, chat, channel, compact }: { app: AppState; chat:
           <div className="fwd-list">
             {targets.map((x) => (
               <button key={x.room} className="fwd-item" onClick={() => doForward(x)}>
-                <span className="fwd-srv" style={{ background: x.server.gradient }}>
-                  {x.server.short}
+                <span className="fwd-srv" style={{ background: serverBackground(x.server) }}>
+                  {!x.server.avatar && x.server.short}
                 </span>
                 <span className="fwd-text">
                   <b>

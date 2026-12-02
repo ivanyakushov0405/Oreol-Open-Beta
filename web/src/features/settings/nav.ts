@@ -1,13 +1,24 @@
 import type { IconName } from '../../shared/icons';
 import { t } from '../../shared/i18n';
+import type { Server } from '../../shared/model';
 
 export type UserSection = 'account' | 'account-edit' | 'profile' | 'privacy' | 'notifications' | 'voice' | 'appearance' | 'language' | 'blocked';
-export type ServerSection = 'overview' | 'channels' | 'roles' | 'members' | 'invites' | 'audit' | 'moderation';
+export type ServerSection = 'overview' | 'overview-edit' | 'channels' | 'roles' | 'members' | 'invites' | 'audit' | 'moderation';
+
+export function canOpenServerSection(section: ServerSection, server: Server, userId: number) {
+  if (section === 'invites') return server.private === false || server.ownerId === userId;
+  if (section === 'channels' || section === 'overview-edit' || section === 'audit' || section === 'moderation') return server.ownerId === userId;
+  return true;
+}
 
 export const isUserSection = (s: string | undefined): s is UserSection =>
   !!s && ['account', 'account-edit', 'profile', 'privacy', 'notifications', 'voice', 'appearance', 'language', 'blocked'].includes(s);
 export const isServerSection = (s: string | undefined): s is ServerSection =>
-  !!s && ['overview', 'channels', 'roles', 'members', 'invites', 'audit', 'moderation'].includes(s);
+  !!s && ['overview', 'overview-edit', 'channels', 'roles', 'members', 'invites', 'audit', 'moderation'].includes(s);
+
+export function serverSectionTitle(section: ServerSection) {
+  return section === 'overview-edit' ? t('Редактирование') : SERVER_NAV.find((n) => n.id === section)!.label;
+}
 
 export const USER_NAV: { id: UserSection; label: string; icon: IconName; group?: string }[] = [
   { id: 'account', get label() { return t('Учётная запись'); }, icon: 'user' },

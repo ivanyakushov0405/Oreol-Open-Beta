@@ -1,7 +1,8 @@
 **
 !Dockerfile
 !requirements.txt
-!main.py
+!backend/
+backend/**/__pycache__/
 !index.html
 !logo.png
 !web/

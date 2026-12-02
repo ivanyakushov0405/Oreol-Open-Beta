@@ -21,6 +21,16 @@ export function chatUnread(app: AppState, chat: AppState['lobby']) {
   return unreadCount(chat.messages, chat.myRead, app.name);
 }
 
+export function serverUnreadCount(app: AppState, server: AppState['server'], mutedRooms: ReadonlySet<string>) {
+  return server.channels.reduce((count, channel) => {
+    const { room } = channel;
+    if (mutedRooms.has(room)) return count;
+    if (channel.kind === 'voice' && (app.voice.state !== 'connected' || app.voice.channel !== room)) return count;
+    const chat = app.general.room === room ? app.general : app.lobby.room === room ? app.lobby : null;
+    return count + roomUnread(app, chat, room).n;
+  }, 0);
+}
+
 /** Unread in a room: live from its chat once the socket delivered history, the server's summary before that
  * (right after a reload or a server switch the chat is empty or a stale cache). */
 export function roomUnread(app: AppState, chat: AppState['lobby'] | null, room: string) {

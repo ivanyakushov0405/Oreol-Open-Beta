@@ -21,7 +21,6 @@ services:
       LK_SERVER_URL: wss://new.halomvp.ru
       # The backend talks to LiveKit directly
       LK_API_URL: http://127.0.0.1:7890
-      VOICE_ROOM_NAME: oreol-new-lobby
     volumes:
       - ./data:/data
 

@@ -71,7 +71,8 @@ function samePeers(a: VoicePeer[], b: VoicePeer[]) {
   );
 }
 
-function snapshot(room: Room, localDeafened: boolean): VoicePeer[] {
+/** `micStarting`: our microphone is still being opened and published, shown as on so it does not flash muted. */
+function snapshot(room: Room, localDeafened: boolean, micStarting: boolean): VoicePeer[] {
   const all: Participant[] = [room.localParticipant, ...room.remoteParticipants.values()];
   return all.map((p) => {
     const cam = p.getTrackPublication(Track.Source.Camera);
@@ -82,7 +83,7 @@ function snapshot(room: Room, localDeafened: boolean): VoicePeer[] {
       identity: p.identity,
       isLocal,
       speaking: p.isSpeaking,
-      micMuted: !mic || mic.isMuted,
+      micMuted: isLocal && micStarting ? false : !mic || mic.isMuted,
       camera: cam && !cam.isMuted ? cam.track : undefined,
       screen: scr && !scr.isMuted ? scr.track : undefined,
       deafened: isLocal ? localDeafened : readDeafened(p),
@@ -99,7 +100,9 @@ const micOptions = () => {
 
 const LS_VOICE = 'oreol.voice';
 const LS_MIC_OFF = 'oreol.micOff';
-type SavedVoice = { server: string; startedAt: number; seen?: number };
+const LS_DEAFENED = 'oreol.deafened';
+/** channel: the voice channel's room (older saves have only the server: its first voice channel). */
+type SavedVoice = { server: string; channel?: string; startedAt: number; seen?: number };
 /** Rejoin voice only after a reload or a short drop: closing the tab and coming back later does not rejoin. */
 const VOICE_RESUME_MS = 60_000;
 
@@ -136,7 +139,7 @@ export function useVoice(user: string) {
   useEffect(() => {
     const onHide = (e: PageTransitionEvent) => {
       if (e.persisted || !roomRef.current || !serverRef.current) return;
-      const body = JSON.stringify({ server: serverRef.current });
+      const body = JSON.stringify({ server: serverRef.current, channel: channelRef.current });
       navigator.sendBeacon('/api/voice/leaving', new Blob([body], { type: 'text/plain' }));
       // Tell peers we are leaving: the server only removes us after ~15 s, but their leave sound should play now.
       try {
@@ -149,8 +152,12 @@ export function useVoice(user: string) {
     return () => window.removeEventListener('pagehide', onHide);
   }, []);
   const audioBox = useRef<HTMLDivElement | null>(null);
-  const deafRef = useRef(false);
+  const [deafened, setDeafened] = useState(() => {
+    try { return localStorage.getItem(LS_DEAFENED) === '1'; } catch { return false; }
+  });
+  const deafRef = useRef(deafened);
   const serverRef = useRef<string | null>(null);
+  const channelRef = useRef<string | null>(null);
   const [state, setState] = useState<'idle' | 'connecting' | 'connected'>(() => (savedVoice() ? 'connecting' : 'idle'));
   useEffect(() => {
     voiceNow.on = state !== 'idle';
@@ -159,9 +166,9 @@ export function useVoice(user: string) {
   const [peers, setPeers] = useState<VoicePeer[]>([]);
   const [quality, setQuality] = useState<Quality>('good');
   const [error, setError] = useState<string | null>(null);
-  const [deafened, setDeafened] = useState(false);
   const [micWanted, setMicWanted] = useState(() => localStorage.getItem(LS_MIC_OFF) !== '1');
   const micWantedRef = useRef(micWanted);
+  const micStartingRef = useRef(false);
   const setMicPref = (on: boolean) => {
     micWantedRef.current = on;
     setMicWanted(on);
@@ -175,6 +182,13 @@ export function useVoice(user: string) {
   const [startedAt, setStartedAt] = useState<number | null>(() => savedVoice()?.startedAt ?? null);
   const [rtt, setRtt] = useState<number | null>(null);
   const [server, setServer] = useState<string | null>(() => savedVoice()?.server ?? null);
+  const [channel, setChannel] = useState<string | null>(() => savedVoice()?.channel ?? null);
+  const setWhere = (srv: string | null, ch: string | null) => {
+    serverRef.current = srv;
+    channelRef.current = ch;
+    setServer(srv);
+    setChannel(ch);
+  };
 
   if (!audioBox.current && typeof document !== 'undefined') {
     const box = document.createElement('div');
@@ -186,7 +200,7 @@ export function useVoice(user: string) {
   const refresh = useCallback(() => {
     const room = roomRef.current;
     if (!room) return;
-    const next = snapshot(room, deafRef.current);
+    const next = snapshot(room, deafRef.current, micStartingRef.current);
     // LiveKit events come in bursts (track subscription, metadata, speakers) while the snapshot is often unchanged;
     // a new array re-rendered the whole app for nothing.
     setPeers((prev) => (samePeers(prev, next) ? prev : next));
@@ -206,22 +220,21 @@ export function useVoice(user: string) {
   const applyVolume = useCallback((_v: number) => applyGains(), [applyGains]);
   useEffect(() => subscribePeerVolume(() => applyVolume(getAudioPrefs().outputVolume)), [applyVolume]);
 
-  const join = useCallback(async (serverId: string, resumeFrom?: number) => {
+  const join = useCallback(async (serverId: string, channelRoom: string, resumeFrom?: number) => {
     const prev = roomRef.current;
     if (prev) {
-      if (serverRef.current === serverId) return;
+      if (channelRef.current === channelRoom) return;
       roomRef.current = null;
       await prev.disconnect();
     }
-    serverRef.current = serverId;
-    setServer(serverId);
+    setWhere(serverId, channelRoom);
     setError(null);
     setState('connecting');
     try {
       const res = await fetch('/api/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ server: serverId, device: IS_MOBILE_DEVICE ? 'mobile' : 'desktop' }),
+        body: JSON.stringify({ server: serverId, channel: channelRoom, device: IS_MOBILE_DEVICE ? 'mobile' : 'desktop' }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ? serverText(data.error) : t('Не удалось получить токен'));
@@ -334,8 +347,7 @@ export function useVoice(user: string) {
         // Kicked by the server or the connection did not recover: forget it.
         if (reason !== DisconnectReason.CLIENT_INITIATED) saveVoice(null);
         roomRef.current = null;
-        serverRef.current = null;
-        setServer(null);
+        setWhere(null, null);
         setState('idle');
         setReconnecting(false);
         setPeers([]);
@@ -345,6 +357,7 @@ export function useVoice(user: string) {
         pub.track?.detach();
       });
 
+      micStartingRef.current = micWantedRef.current;
       try {
         await room.connect(data.url, data.token);
       } catch (err) {
@@ -352,10 +365,18 @@ export function useVoice(user: string) {
         const why = err instanceof Error ? err.message : String(err);
         throw new Error(t('Не удалось подключиться к голосу ({0}): {1}', { 0: data.url, 1: why }));
       }
+      if (deafRef.current) {
+        void room.localParticipant.setMetadata(JSON.stringify({ deafened: true })).catch(() => undefined);
+      }
       try {
         if (micWantedRef.current) await room.localParticipant.setMicrophoneEnabled(true, micOptions());
+        // Turned off while it was starting.
+        if (!micWantedRef.current && room.localParticipant.isMicrophoneEnabled) await room.localParticipant.setMicrophoneEnabled(false);
       } catch {
         setError(t('Нет доступа к микрофону, вы в канале без звука'));
+      } finally {
+        micStartingRef.current = false;
+        refresh();
       }
       await room.startAudio().catch(() => undefined);
       // After reload the browser may block audio until a gesture; resume on the first click or tap.
@@ -371,15 +392,14 @@ export function useVoice(user: string) {
       const started = resumeFrom ?? Date.now();
       setState('connected');
       setStartedAt(started);
-      saveVoice({ server: serverId, startedAt: started });
+      saveVoice({ server: serverId, channel: channelRoom, startedAt: started });
       if (resumeFrom == null) playSound('join');
       refresh();
     } catch (e) {
-      if (serverRef.current !== serverId) return;
+      if (channelRef.current !== channelRoom) return;
       roomRef.current?.disconnect();
       roomRef.current = null;
-      serverRef.current = null;
-      setServer(null);
+      setWhere(null, null);
       setState('idle');
       saveVoice(null);
       setError(e instanceof Error ? e.message : t('Ошибка подключения к голосу'));
@@ -389,8 +409,8 @@ export function useVoice(user: string) {
   // While in voice, mark the tab alive: after a reload this mark brings us back to voice,
   // but not if the tab was closed and reopened more than a minute later.
   useEffect(() => {
-    if (state !== 'connected' || !server || startedAt == null) return;
-    const mark = () => serverRef.current === server && roomRef.current && saveVoice({ server, startedAt });
+    if (state !== 'connected' || !server || !channel || startedAt == null) return;
+    const mark = () => channelRef.current === channel && roomRef.current && saveVoice({ server, channel, startedAt });
     mark();
     const id = window.setInterval(mark, 15_000);
     window.addEventListener('pagehide', mark);
@@ -400,14 +420,13 @@ export function useVoice(user: string) {
       window.removeEventListener('pagehide', mark);
       document.removeEventListener('visibilitychange', mark);
     };
-  }, [state, server, startedAt]);
+  }, [state, server, channel, startedAt]);
 
   const leave = useCallback(() => {
     saveVoice(null);
     if (!roomRef.current) {
       setState('idle');
-      setServer(null);
-      serverRef.current = null;
+      setWhere(null, null);
     }
     const room = roomRef.current;
     if (!room) return;
@@ -416,8 +435,7 @@ export function useVoice(user: string) {
     const connected = room.state === 'connected';
     if (connected) playSound('leave');
     roomRef.current = null;
-    serverRef.current = null;
-    setServer(null);
+    setWhere(null, null);
     setState('idle');
     setReconnecting(false);
     setPeers([]);
@@ -433,9 +451,11 @@ export function useVoice(user: string) {
 
   const toggleMic = useCallback(async () => {
     const room = roomRef.current;
-    if (!room || room.state !== 'connected') {
+    if (!room || room.state !== 'connected' || micStartingRef.current) {
       const next = !micWantedRef.current;
+      micStartingRef.current = false;
       setMicPref(next);
+      refresh();
       playSound(next ? 'mic-on' : 'mic-off');
       return;
     }
@@ -474,6 +494,12 @@ export function useVoice(user: string) {
     const next = !deafRef.current;
     deafRef.current = next;
     setDeafened(next);
+    try {
+      if (next) localStorage.setItem(LS_DEAFENED, '1');
+      else localStorage.removeItem(LS_DEAFENED);
+    } catch {
+      /* storage blocked */
+    }
     applyDeafen(next);
     playSound(next ? 'deafen' : 'undeafen');
     roomRef.current?.localParticipant.setMetadata(JSON.stringify({ deafened: next })).catch(() => undefined);
@@ -642,6 +668,8 @@ export function useVoice(user: string) {
   return {
     state,
     server,
+    /** Room of the voice channel we are in (its chat room), null when not in voice. */
+    channel,
     peers,
     // One link quality for everything (status, icon, dot, ping color): the worse of LiveKit's estimate and ping.
     // Status used to follow LiveKit while ping had its own thresholds, giving a green "Connected" next to a red ping.
@@ -668,35 +696,31 @@ export function useVoice(user: string) {
 export type VoiceApi = ReturnType<typeof useVoice>;
 
 export type RosterEntry = { identity: string; isMuted: boolean; deafened?: boolean; camera?: boolean; screen?: boolean; mobile?: boolean };
-const NO_ROSTER: RosterEntry[] = [];
-/**
- * seed: who was in the channel with us (excluding us). Right after leaving the list is not loaded yet,
- * so show them instead of nothing; otherwise tiles vanished and reappeared.
- */
-/**
- * Last known voice roster per server, so switching servers shows people at once. Also fed by the
- * server icon labels poll (useVoiceCounts).
- */
-const rosterCache = new Map<string, RosterEntry[]>();
+/** Who is in each voice channel of a server, by the channel's room. */
+export type Roster = Record<string, RosterEntry[]>;
+const NO_ROSTER: Roster = {};
+/** Last known rosters per server, so switching servers shows people at once. Also fed by the server icon poll. */
+const rosterCache = new Map<string, Roster>();
+const sameRoster = (a: Roster | undefined, b: Roster) => !!a && JSON.stringify(a) === JSON.stringify(b);
 
-export function useVoiceRoster(enabled: boolean, server: string, seed?: RosterEntry[]) {
-  const [list, setList] = useState<{ server: string; items: RosterEntry[] } | null>(null);
-  const seedRef = useRef<{ server: string; items: RosterEntry[]; at: number }>({ server: '', items: NO_ROSTER, at: 0 });
-  if (!enabled && seed) seedRef.current = { server, items: seed, at: Date.now() };
+async function fetchRoster(server: string): Promise<{ rooms: Roster; count: number }> {
+  const r = await fetch(`/api/voice/participants?server=${encodeURIComponent(server)}`);
+  const d = await r.json();
+  const rooms: Roster = d.rooms ?? {};
+  if (!sameRoster(rosterCache.get(server), rooms)) rosterCache.set(server, rooms);
+  return { rooms, count: (d.participants ?? []).length };
+}
+
+/** Rosters of the server's voice channels, polled; the channel we are live in is taken from LiveKit by the caller. */
+export function useVoiceRoster(server: string): Roster {
+  const [list, setList] = useState<{ server: string; rooms: Roster } | null>(null);
   useEffect(() => {
-    if (!enabled) {
-      setList(null);
-      return;
-    }
     let alive = true;
     const load = async () => {
       try {
-        const r = await fetch(`/api/voice/participants?server=${encodeURIComponent(server)}`);
-        const d = await r.json();
-        // Same roster, same array: otherwise the whole app re-rendered every 1.5 s.
-        const next: RosterEntry[] = d.participants ?? [];
-        rosterCache.set(server, next);
-        if (alive) setList((prev) => (prev && prev.server === server && JSON.stringify(prev.items) === JSON.stringify(next) ? prev : { server, items: next }));
+        const { rooms } = await fetchRoster(server);
+        // Same roster, same object: otherwise the whole app re-rendered on every poll.
+        if (alive) setList((prev) => (prev && prev.server === server && sameRoster(prev.rooms, rooms) ? prev : { server, rooms }));
       } catch {
         /* backend unavailable */
       }
@@ -710,7 +734,6 @@ export function useVoiceRoster(enabled: boolean, server: string, seed?: RosterEn
       again = window.setTimeout(() => void load(), 900);
     };
     window.addEventListener(VOICE_CHANGED, onVoice);
-    // While not in voice the roster is polled, more often than the old 5 s, and immediately when the tab becomes visible.
     const id = window.setInterval(() => document.visibilityState === 'visible' && load(), 1500);
     const onVis = () => document.visibilityState === 'visible' && load();
     document.addEventListener('visibilitychange', onVis);
@@ -721,16 +744,12 @@ export function useVoiceRoster(enabled: boolean, server: string, seed?: RosterEn
       window.removeEventListener(VOICE_CHANGED, onVoice);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [enabled, server]);
-  if (list && list.server === server) return list.items;
-  if (!enabled) return NO_ROSTER;
-  // The roster from our own voice session is only used right after leaving, until the list arrives. Kept forever, it
-  // showed long-gone "ghosts" when switching servers.
-  const sd = seedRef.current;
-  if (sd.server === server && Date.now() - sd.at < 4000) return sd.items;
+  }, [server]);
+  if (list && list.server === server) return list.rooms;
   return rosterCache.get(server) ?? NO_ROSTER;
 }
 
+/** People in voice per server (all its voice channels), for the server icons. */
 export function useVoiceCounts(servers: string[]) {
   const [counts, setCounts] = useState<Record<string, number>>({});
   const key = servers.join(',');
@@ -740,12 +759,7 @@ export function useVoiceCounts(servers: string[]) {
       const entries = await Promise.all(
         key.split(',').map(async (s) => {
           try {
-            const r = await fetch(`/api/voice/participants?server=${encodeURIComponent(s)}`);
-            const d = await r.json();
-            const list: RosterEntry[] = d.participants ?? [];
-            const old = rosterCache.get(s);
-            if (!old || JSON.stringify(old) !== JSON.stringify(list)) rosterCache.set(s, list);
-            return [s, list.length] as const;
+            return [s, (await fetchRoster(s)).count] as const;
           } catch {
             return [s, 0] as const;
           }
@@ -772,3 +786,6 @@ export function useVoiceCounts(servers: string[]) {
   }, [key]);
   return counts;
 }
+
+/** Last known roster of one voice channel, from the poll cache. */
+export const cachedRoster = (server: string, room: string) => rosterCache.get(server)?.[room];

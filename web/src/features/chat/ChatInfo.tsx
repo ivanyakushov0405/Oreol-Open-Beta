@@ -1,17 +1,21 @@
-import { springPress } from '../../shared/ui/press';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { springNavigate, springPointerDown } from '../../shared/ui/press';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import type { AppState } from '../../app/useAppState';
 import { api } from '../../shared/api';
 import { lang, dateFormat, plural, t } from '../../shared/i18n';
 import { Icon, type IconName } from '../../shared/icons';
 import { fileSize, type Attachment, type Channel, type ChatMessage } from '../../shared/model';
-import { Avatar } from '../../shared/ui/Avatar';
 import { DisplayName } from '../members/Nick';
 import { setMuted, useMuted } from '../notifications/mute';
+import { MessageList } from './MessageList';
 import { PhotoViewer } from './Photos';
+import { LoadingMedia } from './LoadingMedia';
+import { SlidingSelection } from '../../shared/ui/SlidingSelection';
+import { invitePreviewPath, openInviteLink } from '../servers/inviteLink';
 
 type Chat = AppState['general'];
-type Kind = 'photo' | 'video' | 'gif' | 'file' | 'link';
+type Kind = 'photo' | 'video' | 'gif' | 'file' | 'link' | 'invite';
 type Meta = { msg: number; user: string; ts: string | null };
 type MediaItem = Attachment & Meta;
 type LinkItem = Meta & { url: string };
@@ -24,6 +28,7 @@ const TABS: { id: Kind; label: string }[] = [
   { id: 'gif', get label() { return t('GIF'); } },
   { id: 'file', get label() { return t('Файлы'); } },
   { id: 'link', get label() { return t('Ссылки'); } },
+  { id: 'invite', get label() { return t('Приглашения'); } },
 ];
 
 const dayFmt = dateFormat({ day: 'numeric', month: 'short' });
@@ -107,20 +112,6 @@ function hostOf(url: string) {
   } catch {
     return url;
   }
-}
-
-function snippet(text: string, q: string) {
-  const at = text.toLowerCase().indexOf(q);
-  if (at < 0) return <>{text.slice(0, 160)}</>;
-  const from = Math.max(0, at - 50);
-  return (
-    <>
-      {from > 0 && '…'}
-      {text.slice(from, at)}
-      <mark>{text.slice(at, at + q.length)}</mark>
-      {text.slice(at + q.length, at + q.length + 110)}
-    </>
-  );
 }
 
 const MORPH_MS = 460;
@@ -220,7 +211,7 @@ function morph(panel: HTMLElement, open: boolean): Promise<void> {
   }
   for (const el of own.querySelectorAll<HTMLElement>(':scope > :is(.pill-btn, .title-pill)')) el.animate(BUMP, { duration: 380, easing: 'ease-in-out' });
 
-  const items = [...panel.querySelectorAll<HTMLElement>('.ci-action, :scope > :is(.ci-tabs, .ci-search, .ci-body)')];
+  const items = [...panel.querySelectorAll<HTMLElement>('.ci-action, :scope > .ci-body')];
   items.forEach((el, i) =>
     anims.push(
       open
@@ -238,13 +229,52 @@ function morph(panel: HTMLElement, open: boolean): Promise<void> {
   });
 }
 
+export const CHAT_SEARCH = 'oreol:chat-search';
+const activeSearchRooms = new Set<string>();
+const searchListeners = new Set<() => void>();
+const subscribeSearch = (listener: () => void) => {
+  searchListeners.add(listener);
+  return () => { searchListeners.delete(listener); };
+};
+
+export function useChatSearchActive(room?: string) {
+  return useSyncExternalStore(subscribeSearch, () => !!room && activeSearchRooms.has(room));
+}
+
+export function setChatSearchActive(room: string, active: boolean) {
+  if (active === activeSearchRooms.has(room)) return;
+  if (active) activeSearchRooms.add(room);
+  else activeSearchRooms.delete(room);
+  searchListeners.forEach((listener) => listener());
+}
+
+export function openChatSearch(room: string) {
+  window.dispatchEvent(new CustomEvent(CHAT_SEARCH, { detail: room }));
+}
+
+export function ChatSearchResults({ room, value, me, go }: {
+  room: string; value: string; me: string; go: (id: ChatMessage['id']) => void;
+}) {
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(value.trim().toLowerCase()), 300);
+    return () => window.clearTimeout(timer);
+  }, [value]);
+  const found = usePaged<ChatMessage>(query ? `/api/chat/${encodeURIComponent(room)}/search?q=${encodeURIComponent(query)}&limit=30` : null, 'messages');
+  const messages = useMemo(() => [...found.items].reverse(), [found.items]);
+  return (
+    <MessageList key={query} messages={messages} me={me} onResult={go} searchQuery={query}
+      more={found.next != null} loadingOlder={found.loading} onOlder={found.more}
+      empty={query ? <Status page={found} empty={t('Ничего не найдено')} /> : null} />
+  );
+}
+
 export function ChatInfo({
   app,
   chat,
   channel,
   full,
   screen,
-  startSearch,
   onClose,
 }: {
   app: AppState;
@@ -254,10 +284,10 @@ export function ChatInfo({
   full?: boolean;
   /** Phone: a screen of its own on the stage that slides in and closes with the back swipe; the classes of its slide state. */
   screen?: string;
-  startSearch?: boolean;
   onClose: () => void;
 }) {
   const room = channel.room;
+  const searchActive = useChatSearchActive(room);
   const [tab, setTab] = useState<Kind>('photo');
   /** Side the new tab's content comes from, for the slide-in. */
   const [dir, setDir] = useState<'l' | 'r' | ''>('');
@@ -279,7 +309,7 @@ export function ChatInfo({
   const onPointerUp = (e: React.PointerEvent) => {
     const s0 = swipe.current;
     swipe.current = null;
-    if (!s0 || s0.id !== e.pointerId || search) return;
+    if (!s0 || s0.id !== e.pointerId) return;
     const dx = e.clientX - s0.x;
     if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(e.clientY - s0.y) * 1.5) return;
     const i = TABS.findIndex((x) => x.id === tab) + (dx < 0 ? 1 : -1);
@@ -294,14 +324,11 @@ export function ChatInfo({
     e.stopPropagation();
     e.preventDefault();
   };
-  const [search, setSearch] = useState(!!startSearch);
-  const [q, setQ] = useState('');
-  const [query, setQuery] = useState('');
   const [more, setMore] = useState(false);
+  const [attachmentMenu, setAttachmentMenu] = useState<{ msg: number; left: number; top: number } | null>(null);
   const [viewer, setViewer] = useState<number | null>(null);
   const muted = useMuted(room);
   const body = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const closing = useRef(false);
 
@@ -323,14 +350,6 @@ export function ChatInfo({
   }, [full, screen, onClose]);
 
   useEffect(() => {
-    const id = window.setTimeout(() => setQuery(q.trim().toLowerCase()), 300);
-    return () => window.clearTimeout(id);
-  }, [q]);
-  useEffect(() => {
-    // no scroll: focusing mid-animation scrolled the phone stage sideways
-    if (search) input.current?.focus({ preventScroll: true });
-  }, [search]);
-  useEffect(() => {
     if (!more) return;
     const off = (e: PointerEvent) => !(e.target as Element).closest?.('.ci-more, .ci-action') && setMore(false);
     document.addEventListener('pointerdown', off);
@@ -339,25 +358,25 @@ export function ChatInfo({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || viewer != null) return;
-      if (more) setMore(false);
+      if (attachmentMenu) setAttachmentMenu(null);
+      else if (more) setMore(false);
       else close();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [close, more, viewer]);
+  }, [attachmentMenu, close, more, viewer]);
 
   const enc = encodeURIComponent(room);
-  const media = usePaged<MediaItem>(search ? null : `/api/chat/${enc}/media?kind=${tab}&limit=60`, 'items');
-  const found = usePaged<ChatMessage>(search && query ? `/api/chat/${enc}/search?q=${encodeURIComponent(query)}&limit=30` : null, 'messages');
-  const list = search ? found : media;
+  const media = usePaged<MediaItem>(`/api/chat/${enc}/media?kind=${tab}&limit=60`, 'items');
+  const list = media;
   const sentinel = useSentinel(body, list.more, list.next != null && !list.loading);
 
   useEffect(() => {
     body.current?.scrollTo({ top: 0 });
-  }, [tab, search, query]);
+    setAttachmentMenu(null);
+  }, [tab]);
 
   const go = (id: number | string) => {
-    // the search field must not keep the keyboard up over the chat
     (document.activeElement as HTMLElement | null)?.blur?.();
     close();
     void chat.reveal(id).then((ok) => !ok && app.notify(t('Сообщение не найдено, возможно его удалили')));
@@ -379,25 +398,42 @@ export function ChatInfo({
   }, [chat.messages]);
 
   const actions: { icon: IconName; label: string; on?: boolean; run: () => void }[] = [
-    { icon: 'search', label: t('Поиск'), on: search, run: () => setSearch((s) => !s) },
+    { icon: 'search', label: t('Поиск'), on: searchActive, run: () => { openChatSearch(room); close(); } },
     { icon: muted ? 'bell-off' : 'bell', label: muted ? t('Без звука') : t('Уведомления'), on: muted, run: toggleMute },
     { icon: 'more', label: t('Ещё'), on: more, run: () => setMore((m) => !m) },
   ];
   const items = media.items;
   const visual = tab === 'photo' || tab === 'video' || tab === 'gif';
+  const openAttachmentMenu = (msg: number, x: number, y: number) => {
+    setMore(false);
+    setAttachmentMenu({ msg, left: Math.max(8, Math.min(x, window.innerWidth - 248)), top: Math.max(8, Math.min(y, window.innerHeight - 70)) });
+  };
+  const attachmentContext = (e: React.MouseEvent, msg: number) => {
+    e.preventDefault();
+    openAttachmentMenu(msg, e.clientX, e.clientY);
+  };
+  const attachmentActions = (msg: number) => (
+    <button type="button" className="icon-btn ci-attachment-more" title={t('Ещё')} aria-label={t('Ещё')} aria-haspopup="menu"
+      onClick={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        openAttachmentMenu(msg, rect.right - 240, rect.bottom + 4);
+      }}>
+      <Icon name="more" size={18} />
+    </button>
+  );
 
   const panel = (
     <div
       ref={root}
       className={'ci' + (full ? ' ci-full' : ' ci-pop glass') + (screen != null ? ' m-full m-full-info' + screen : '')}
-      // The back swipe closes the screen only where it does not switch tabs: on the first tab and in search.
-      data-edge={tab === TABS[0].id || search ? '' : undefined}
+      // The back swipe closes the screen only where it does not switch tabs: on the first tab.
+      data-edge={tab === TABS[0].id ? '' : undefined}
       role="dialog"
       aria-label={t('Информация о чате')}
     >
       {full ? (
         <div className={'m-head ci-head' + (screen != null ? ' pop' : '')}>
-          <button type="button" className="pill-btn glass ci-back" title={t('Назад')} aria-label={t('Назад')} onClick={(e) => (springPress(e.currentTarget), close())}>
+          <button type="button" className="pill-btn glass ci-back" title={t('Назад')} aria-label={t('Назад')} onPointerDown={(e) => springPointerDown(e, e.currentTarget)} onClick={(e) => springNavigate(e, close)}>
             <Icon name="back" />
           </button>
           <div className="title-pill glass ci-titlecard">
@@ -468,25 +504,14 @@ export function ChatInfo({
         )}
       </div>
 
-      {search ? (
-        <div className="ci-search">
-          <Icon name="search" size={18} />
-          <input ref={input} className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Поиск по чату')} maxLength={100} enterKeyHint="search" />
-          {q && (
-            <button type="button" className="ci-clear" aria-label={t('Закрыть')} onClick={() => setQ('')}>
-              <Icon name="close" size={16} />
-            </button>
-          )}
-        </div>
-      ) : (
         <div className="ci-tabs" role="tablist">
+          <SlidingSelection value={tab} />
           {TABS.map((x) => (
             <button key={x.id} role="tab" type="button" aria-selected={tab === x.id} className={tab === x.id ? 'on' : ''} onClick={() => pick(x.id)}>
               {x.label}
             </button>
           ))}
         </div>
-      )}
 
       <div
         className="ci-body"
@@ -495,52 +520,30 @@ export function ChatInfo({
         {...(full ? { onPointerDown, onPointerUp, onPointerCancel: () => (swipe.current = null), onClickCapture } : {})}
         onDragStart={(e) => e.preventDefault()}
       >
-        {search ? (
-          <>
-            {query && (
-              <div className="ci-results">
-                {found.items.map((m) => (
-                  <button key={m.id} type="button" className="ci-result" onClick={() => go(m.id)}>
-                    <Avatar name={m.user} size={32} />
-                    <span className="ci-result-main">
-                      <span className="ci-result-top">
-                        <b>
-                          <DisplayName name={m.user} />
-                        </b>
-                        <span>{when(m.ts ?? null)}</span>
-                      </span>
-                      <span className="ci-result-text">{snippet(m.content || '', query)}</span>
-                    </span>
-                    <ResultThumb m={m} />
-                  </button>
-                ))}
-              </div>
-            )}
-            {query && <Status page={found} empty={t('Ничего не найдено')} />}
-          </>
-        ) : (
           <div key={tab} className={'ci-pane' + (full && dir ? ' from-' + dir : '')}>
             {visual && (
               <div className="ci-grid">
                 {items.map((a, i) => (
-                  <button key={a.id} type="button" className="ci-tile" onClick={() => setViewer(i)} title={when(a.ts)}>
+                  <div key={a.id} className="ci-media-card" onContextMenu={(e) => attachmentContext(e, a.msg)}>
+                  <button type="button" className="ci-tile" onClick={() => setViewer(i)} aria-label={TABS.find((item) => item.id === tab)?.label} title={when(a.ts)}>
                     {a.video ? (
                       <>
-                        <video src={a.url + '#t=0.1'} preload="metadata" muted playsInline tabIndex={-1} />
+                        <LoadingMedia kind="video" key={a.url} src={a.url + '#t=0.1'} preload="metadata" muted playsInline tabIndex={-1} />
                         <span className="ci-play">
                           <Icon name="play" size={16} />
                         </span>
                       </>
                     ) : (
-                      <img src={a.thumb ?? a.url} alt="" loading="lazy" decoding="async" draggable={false} />
+                      <LoadingMedia kind="image" key={a.thumb ?? a.url} src={a.thumb ?? a.url} placeholderColor={a.color} alt="" loading="lazy" decoding="async" draggable={false} />
                     )}
                   </button>
+                  </div>
                 ))}
               </div>
             )}
             {tab === 'file' &&
               items.map((f) => (
-                <div key={f.id} className="ci-row">
+                <div key={f.id} className="ci-row" onContextMenu={(e) => attachmentContext(e, f.msg)}>
                   <a className="ci-row-main" href={f.url} download={f.name || true}>
                     <span className="mf-icon">
                       <Icon name="file" size={20} />
@@ -552,15 +555,13 @@ export function ChatInfo({
                       </span>
                     </span>
                   </a>
-                  <button type="button" className="icon-btn" title={t('К сообщению')} aria-label={t('К сообщению')} onClick={() => go(f.msg)}>
-                    <Icon name="chevron-right" />
-                  </button>
+                  {attachmentActions(f.msg)}
                 </div>
               ))}
-            {tab === 'link' &&
+            {(tab === 'link' || tab === 'invite') &&
               (items as unknown as LinkItem[]).map((l, i) => (
-                <div key={l.msg + ':' + i} className="ci-row">
-                  <a className="ci-row-main" href={l.url} target="_blank" rel="noopener noreferrer nofollow">
+                <div key={l.msg + ':' + i} className="ci-row" onContextMenu={(e) => attachmentContext(e, l.msg)}>
+                  <a className="ci-row-main" href={l.url} target="_blank" rel="noopener noreferrer nofollow" onClick={(e) => openInviteLink(e, invitePreviewPath(l.url))}>
                     <span className="mf-icon">
                       <Icon name="link" size={20} />
                     </span>
@@ -569,14 +570,11 @@ export function ChatInfo({
                       <span className="ci-row-sub ci-url">{l.url}</span>
                     </span>
                   </a>
-                  <button type="button" className="icon-btn" title={t('К сообщению')} aria-label={t('К сообщению')} onClick={() => go(l.msg)}>
-                    <Icon name="chevron-right" />
-                  </button>
+                  {attachmentActions(l.msg)}
                 </div>
               ))}
             <Status page={media} empty={t('Здесь пока пусто')} />
           </div>
-        )}
         {list.next != null && list.items.length > 0 && <div ref={sentinel} className="ci-sentinel" />}
       </div>
     </div>
@@ -586,25 +584,26 @@ export function ChatInfo({
     <>
       {!full && <div className="popover-backdrop" onClick={onClose} />}
       {panel}
-      {viewer != null && visual && <PhotoViewer photos={items} start={viewer} onClose={() => setViewer(null)} />}
-    </>
-  );
-}
-
-/** The first photo or video of a found message, so a result with a picture is recognisable at a glance. */
-function ResultThumb({ m }: { m: ChatMessage }) {
-  const a = m.attachments?.find((x) => !x.file);
-  if (!a) return null;
-  return (
-    <span className="ci-result-thumb" aria-hidden="true">
-      {a.video ? (
+      {attachmentMenu && createPortal(
         <>
-          <video src={a.url + '#t=0.1'} preload="metadata" muted playsInline tabIndex={-1} />
-          <Icon name="play" size={12} />
-        </>
-      ) : (
-        <img src={a.thumb ?? a.url} alt="" loading="lazy" decoding="async" draggable={false} />
+          <div className="msg-menu-backdrop" onClick={() => setAttachmentMenu(null)} onContextMenu={(e) => { e.preventDefault(); setAttachmentMenu(null); }} />
+          <div className="msg-menu ci-attachment-menu" role="menu" style={{ left: attachmentMenu.left, top: attachmentMenu.top }}>
+            <button type="button" className="msg-menu-item" role="menuitem" autoFocus onClick={() => {
+              setAttachmentMenu(null);
+              go(attachmentMenu.msg);
+            }}>
+              <Icon name="chats" size={18} />
+              <span>{t('Перейти к сообщению')}</span>
+            </button>
+          </div>
+        </>, document.body,
       )}
-    </span>
+      {viewer != null && visual && (
+        <PhotoViewer photos={items} start={viewer} onClose={() => setViewer(null)} onGoToMessage={(index) => {
+          setViewer(null);
+          go(items[index].msg);
+        }} />
+      )}
+    </>
   );
 }

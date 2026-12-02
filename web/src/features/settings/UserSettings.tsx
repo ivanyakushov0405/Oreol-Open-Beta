@@ -32,7 +32,10 @@ function switchTheme(app: AppState, pref: ThemePref, from: HTMLElement) {
   const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void> } };
   // Firefox renders the reveal snapshots without backdrop-filter saturation, so everything dims during the animation
   // and flashes at the end. There the theme changes through plain color transitions.
-  if (!doc.startViewTransition || /firefox/i.test(navigator.userAgent)) {
+  const ua = navigator.userAgent;
+  const webkit = /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg|OPR/i.test(ua);
+  // WebKit snapshots can also drop glass tint. Keep the real surfaces visible while their colors change.
+  if (!doc.startViewTransition || /firefox/i.test(ua) || (webkit && document.documentElement.dataset.glass === 'on')) {
     app.setTheme(pref);
     return;
   }
