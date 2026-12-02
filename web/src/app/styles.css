@@ -1874,7 +1874,7 @@ html[data-theme='light']:not([data-glass='on']) :is(.roles-panel, .perms-panel) 
 }
 .mc-bio { margin: 4px 0 0; }
 
-.tabbar { max-width: 318px; height: 62px; border-radius: 30px; gap: 2px; margin-bottom: calc(14px + env(safe-area-inset-bottom)); }
+.tabbar { max-width: 318px; height: 62px; border-radius: 30px; gap: 2px; margin-bottom: calc(var(--m-content-gutter) + env(safe-area-inset-bottom)); }
 .tab { font-size: 11px; gap: 4px; border-radius: 24px; }
 .tab-ico { width: 56px; height: 30px; border-radius: 15px; }
 .tab.on .tab-ico { background: #ffffff1f; color: var(--accent-cyan); }
@@ -2659,7 +2659,7 @@ html[data-keyboard] .member-card.sheet {
 .m-servers-row > .sidebar { min-width: 0; }
 .m-servers-row > .rail { flex: none; }
 
-.m-app { --tabbar-height: 58px; --tabbar-space: calc(var(--tabbar-height) + 16px + env(safe-area-inset-bottom)); }
+.m-app { --tabbar-height: 58px; --tabbar-space: calc(var(--tabbar-height) + 2 * var(--m-content-gutter) + env(safe-area-inset-bottom)); }
 .m-you { margin-bottom: calc(-1 * var(--tabbar-space)); padding-bottom: calc(var(--tabbar-space) + 16px); }
 .m-stage > .tabbar { z-index: 2; }
 .m-stage:has(> .m-you)::after {
@@ -3081,6 +3081,7 @@ body.m-chat-open[data-theme='light'] .backdrop .bd-ring.m { opacity: .7; }
 }
 .chat-scroll > :first-child { margin-top: auto !important; }
 .m-app.pill-over .m-stage .m-full, .m-app.pill-over .m-stage .m-settings { --sat: calc(env(safe-area-inset-top, 0px) + var(--call-h) + 40px); }
+.m-app .m-stage .m-full-voice.own-voice { --sat: env(safe-area-inset-top, 0px); --call-h: 0px; --call-h-to: 0px; }
 [data-theme='light'] .m-call { background: linear-gradient(180deg, #ffffff47, #ffffff26); backdrop-filter: blur(4px) saturate(1.5); }
 [data-theme='light'] .m-call-pill { background: color-mix(in srgb, var(--accent-cyan) 26%, #ffffff66); backdrop-filter: blur(6px) saturate(1.5); }
 .m-stage:has(> .m-you) { padding-top: 0; }
@@ -3658,6 +3659,17 @@ html[data-theme][data-glass='on'] .m-app .card {
 }
 html[data-theme='light'][data-glass='on'] .card { background: #ffffff5c; }
 html[data-theme='light'][data-glass='on'] .m-app .card { background: #ffffff73; }
+
+/* Mobile Appearance uses the already-soft background so snapshots keep the same tint. */
+html[data-glass='on'] .m-app .m-appearance .settings-body > .card {
+  backdrop-filter: none;
+}
+html[data-theme='dark'][data-glass='on'] .m-app .m-appearance .settings-body > .card {
+  background: #30568126;
+}
+html[data-theme][data-glass='on'] .m-appearance > .m-head > .glass {
+  backdrop-filter: none !important;
+}
 
 :root { --g3-bg: color-mix(in srgb, #0b1b30 38%, transparent); }
 [data-theme='light'] { --g3-bg: #ffffff8c; }

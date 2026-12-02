@@ -13,13 +13,38 @@ import { PhotoViewer } from './Photos';
 import { LoadingMedia } from './LoadingMedia';
 import { SlidingSelection } from '../../shared/ui/SlidingSelection';
 import { invitePreviewPath, openInviteLink } from '../servers/inviteLink';
+import { linksInText } from './mentions';
 
 type Chat = AppState['general'];
 type Kind = 'photo' | 'video' | 'gif' | 'file' | 'link' | 'invite';
 type Meta = { msg: number; user: string; ts: string | null };
 type MediaItem = Attachment & Meta;
 type LinkItem = Meta & { url: string };
-type Page<T> = { items: T[]; next: number | null; loading: boolean; error: boolean };
+type CachedPage = { items: unknown[]; next: number | null; stored: number };
+const mediaPages = new Map<string, CachedPage>();
+const MEDIA_CACHE_MS = 120_000;
+
+function mediaFromMessages(messages: ChatMessage[], kind: Kind): MediaItem[] | LinkItem[] {
+  const attachments: MediaItem[] = [];
+  const links: LinkItem[] = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    const msg = Number(message.id);
+    if (msg <= 0 || !Number.isFinite(msg) || message.leaving) continue;
+    const meta = { msg, user: message.user, ts: message.ts ?? null };
+    if (kind === 'link' || kind === 'invite') {
+      for (const url of linksInText(message.content ?? '')) {
+        if (Boolean(invitePreviewPath(url)) === (kind === 'invite')) links.push({ ...meta, url });
+      }
+    } else {
+      for (const attachment of message.attachments ?? []) {
+        const type = attachment.file ? 'file' : attachment.video ? 'video' : /\.gif(?:[?#]|$)/i.test(attachment.url) ? 'gif' : 'photo';
+        if (type === kind) attachments.push({ ...attachment, ...meta });
+      }
+    }
+  }
+  return kind === 'link' || kind === 'invite' ? links : attachments.sort((a, b) => b.id - a.id);
+}
 
 // Russian uses the same word for one item and for the tab; English tabs are plural.
 const TABS: { id: Kind; label: string }[] = [
@@ -40,9 +65,13 @@ function when(iso: string | null) {
 }
 
 /** Cursor-paged list. `base` already has its query string; changing it starts over. */
-function usePaged<T>(base: string | null, field: 'items' | 'messages') {
-  const [page, setPage] = useState<Page<T> & { base: string | null }>({ base, items: [], next: null, loading: false, error: false });
-  const state = useRef({ base, next: null as number | null, busy: false, done: false });
+function usePaged<T>(base: string | null, field: 'items' | 'messages', cacheKey?: string) {
+  const key = cacheKey ?? base;
+  const cached = base && cacheKey ? mediaPages.get(cacheKey) : undefined;
+  const valid = cached && Date.now() - cached.stored < MEDIA_CACHE_MS ? cached : undefined;
+  const initial = { key, items: (cached?.items ?? []) as T[], next: cached?.next ?? null, loading: !!base && !valid, error: false };
+  const [page, setPage] = useState(initial);
+  const state = useRef({ base, items: initial.items, next: initial.next, busy: false, done: !!valid && initial.next === null });
   const load = useCallback(
     async (fresh: boolean) => {
       const s = state.current;
@@ -52,27 +81,35 @@ function usePaged<T>(base: string | null, field: 'items' | 'messages') {
       setPage((p) => ({ ...p, loading: true, error: false }));
       try {
         const d = await api<Record<string, unknown> & { next: number | null }>(at + (!fresh && s.next ? `&before=${s.next}` : ''));
-        if (state.current.base !== at) return;
+        if (state.current !== s) return;
         const got = (d[field] as T[]) ?? [];
         s.next = d.next;
         s.done = d.next == null;
-        setPage((p) => ({ base: at, items: fresh ? got : [...p.items, ...got], next: d.next, loading: false, error: false }));
+        const items = fresh ? got : [...s.items, ...got];
+        s.items = items;
+        if (cacheKey) {
+          mediaPages.delete(cacheKey);
+          mediaPages.set(cacheKey, { items, next: d.next, stored: Date.now() });
+          if (mediaPages.size > 48) mediaPages.delete(mediaPages.keys().next().value!);
+        }
+        setPage({ key, items, next: d.next, loading: false, error: false });
       } catch {
-        if (state.current.base === at) setPage((p) => ({ ...p, loading: false, error: true }));
+        if (state.current === s) setPage((p) => ({ ...p, loading: false, error: true }));
       } finally {
-        if (state.current.base === at) s.busy = false;
+        s.busy = false;
       }
     },
-    [field],
+    [field, cacheKey, key],
   );
   useEffect(() => {
-    state.current = { base, next: null, busy: false, done: false };
-    setPage({ base, items: [], next: null, loading: !!base, error: false });
-    void load(true);
+    state.current = { base, items: initial.items, next: initial.next, busy: false, done: !!valid && initial.next === null };
+    setPage(initial);
+    if (!valid) void load(true);
+    return () => { state.current = { base: null, items: [], next: null, busy: false, done: true }; };
   }, [base, load]);
   // The reset runs after the render with the new base: until then the old list (another tab's kind of items) must not
   // be shown, links drawn as GIF tiles came out as broken images.
-  const shown = page.base === base ? page : { base, items: [] as T[], next: null, loading: !!base, error: false };
+  const shown = page.key === key ? page : initial;
   return { ...shown, more: () => void load(false), retry: () => void load(shown.items.length === 0) };
 }
 
@@ -367,7 +404,20 @@ export function ChatInfo({
   }, [attachmentMenu, close, more, viewer]);
 
   const enc = encodeURIComponent(room);
-  const media = usePaged<MediaItem>(`/api/chat/${enc}/media?kind=${tab}&limit=60`, 'items');
+  const hasHistory = chat.room === room && chat.known;
+  const complete = hasHistory && !chat.hasMore;
+  const localItems = useMemo(
+    () => hasHistory ? mediaFromMessages(chat.messages, tab) as MediaItem[] : [],
+    [hasHistory, chat.messages, tab],
+  );
+  const mediaPath = `/api/chat/${enc}/media?kind=${tab}&limit=60`;
+  const mediaKey = useMemo(() => JSON.stringify([
+    app.me.id, mediaPath, hasHistory ? chat.messages[0]?.id : null, localItems,
+  ]), [app.me.id, mediaPath, hasHistory, chat.messages, localItems]);
+  const remote = usePaged<MediaItem>(complete ? null : mediaPath, 'items', mediaKey);
+  const media = complete
+    ? { ...remote, items: localItems, next: null, loading: false, error: false }
+    : { ...remote, items: remote.loading && !remote.items.length ? localItems : remote.items };
   const list = media;
   const sentinel = useSentinel(body, list.more, list.next != null && !list.loading);
 

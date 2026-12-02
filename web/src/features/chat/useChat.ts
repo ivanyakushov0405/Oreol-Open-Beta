@@ -5,7 +5,7 @@ import { firstPhotoUrl, previewText, SERVER_DELETED, SERVER_NICKNAME_CHANGED, SE
 
 type ServerEvent =
   | { type: 'unread'; room?: string; message?: ChatMessage | null }
-  | { type: 'history'; floor?: number; messages: ChatMessage[]; pinned?: ChatMessage[]; reads?: Record<string, number> }
+  | { type: 'history'; floor?: number; messages: ChatMessage[]; more?: boolean; pinned?: ChatMessage[]; reads?: Record<string, number> }
   | { type: 'read'; user: string; id: number }
   | { type: 'message'; message: ChatMessage }
   | { type: 'update'; message: ChatMessage }
@@ -135,7 +135,7 @@ export function useChat(room: string | null, user: string) {
           const first = ev.messages.length ? Number(ev.messages[0].id) : Infinity;
           const older = msgsRef.current.filter((m) => Number(m.id) < first && !m.leaving);
           setMessages(older.length ? [...older, ...ev.messages] : ev.messages);
-          if (!older.length) setHasMore(ev.messages.length >= PAGE);
+          if (!older.length) setHasMore(ev.more ?? ev.messages.length >= PAGE);
           setLoaded(room);
           setSynced(room);
           setPinned(ev.pinned ?? ev.messages.filter((m) => m.pinned));

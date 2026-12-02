@@ -20,6 +20,7 @@ export function mentionsMe(text: string, myTag: string) {
 }
 const URL_RE = /(?<![A-Za-z0-9_./@])(?:https?:\/\/|www\.)[^\s<>"]+[^\s<>".,;:!?)\]}'»]/gi;
 export const linkHref = (u: string) => (/^https?:/i.test(u) ? u : 'https://' + u);
+export const linksInText = (text: string) => [...new Set(text.match(URL_RE) ?? [])].map(linkHref);
 export function firstLink(text: string) {
   const m = text.match(URL_RE);
   return m ? linkHref(m[0]) : null;

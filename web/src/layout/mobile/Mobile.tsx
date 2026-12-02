@@ -156,7 +156,7 @@ export function Mobile({ app, onCreateServer }: { app: AppState; onCreateServer:
   const openChannelId = app.server.channels.find((channel) => channel.room === open?.room)?.id;
   const lastChannelId = lastChannelByServer[app.server.id];
   const activeChannelId = openChannelId ?? app.server.channels.find((channel) => channel.id === lastChannelId)?.id
-    ?? app.textChannel?.id ?? app.server.channels[0]?.id ?? null;
+    ?? null;
   useEffect(() => {
     if (!openChannelId) return;
     setLastChannelByServer((previous) => previous[app.server.id] === openChannelId
@@ -348,7 +348,8 @@ export function Mobile({ app, onCreateServer }: { app: AppState; onCreateServer:
     const id = window.setTimeout(() => setCallHold(false), CALL_AFTER_VOICE_MS);
     return () => window.clearTimeout(id);
   }, [callHold]);
-  const onOwnVoice = (!!open && open.kind === 'voice' && app.inVoiceHere) || (callHold && inCall);
+  const ownVoiceScreen = inCall && open?.kind === 'voice' && open.room === app.voice.channel;
+  const onOwnVoice = ownVoiceScreen || (callHold && inCall);
   const [callClosing, setCallClosing] = useState(false);
   const callCloseTimer = useRef<number | undefined>();
   useEffect(() => () => window.clearTimeout(callCloseTimer.current), []);
@@ -372,7 +373,7 @@ export function Mobile({ app, onCreateServer }: { app: AppState; onCreateServer:
    * On the You tab the stage does not move under the pill (the profile must not jump when settings close);
    * only screens opened on top get the pill offset.
    */
-  const pillOver = inCall && callMin && !onOwnVoice && tab === 'you' && top;
+  const pillOver = inCall && callMin && !onOwnVoice && !callClosing && tab === 'you' && top;
   const callH = callSize.h ?? 0;
   /** Animate the height only when the widget itself collapses, expands or leaves; on tab changes screens settle instantly. */
   const [callAnim, setCallAnim] = useState(false);
@@ -850,7 +851,7 @@ export function Mobile({ app, onCreateServer }: { app: AppState; onCreateServer:
       )}
 
       {open && open.kind === 'voice' && (
-        <div className={'m-full m-full-voice' + (vchatShown ? ' with-chat' : '') + (overVoice.current ? ' m-over' : '') + slide('voice')}>
+        <div className={'m-full m-full-voice' + (ownVoiceScreen ? ' own-voice' : '') + (vchatShown ? ' with-chat' : '') + (overVoice.current ? ' m-over' : '') + slide('voice')}>
           <Hold hold={holdVoice.current}>
           <Head
             swapKey={vchatShown ? 'chat' : 'voice'}
@@ -1077,7 +1078,7 @@ export function Mobile({ app, onCreateServer }: { app: AppState; onCreateServer:
       )}
 
       {settings && (
-        <div className={'m-settings' + belowVoice + slide('settings')}>
+        <div className={'m-settings' + (settings === 'appearance' ? ' m-appearance' : '') + belowVoice + slide('settings')}>
           <Head title={userSectionTitle(settings)} fromTitle={settingsHome ? t('Настройки') : undefined} onBack={() => close('settings', () => setSettings(null))} />
           <SpringScroll className="settings-body" style={{ overflowY: 'auto' }}>
             <UserSettingsBody app={app} section={settings} onSection={setSettings} />

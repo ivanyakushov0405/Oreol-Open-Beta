@@ -49,7 +49,7 @@ export function MobileCall({
   useLayoutEffect(() => onMeasure(idle ? null : h, drag), [idle, h, drag]); // eslint-disable-line react-hooks/exhaustive-deps
   if (idle) return null;
   const srv = app.serverById(v.server);
-  const ch = srv?.channels.find((c) => c.kind === 'voice');
+  const ch = srv?.channels.find((c) => c.kind === 'voice' && c.room === v.channel);
   const connecting = v.state === 'connecting';
   const q = connecting ? 'q-medium' : `q-${v.quality}`;
   const shut = gone || min;
@@ -146,7 +146,7 @@ export function MobileCallPill({ app, shown, onExpand }: { app: AppState; shown:
   const v = app.voice;
   if (v.state === 'idle') return null;
   const srv = app.serverById(v.server);
-  const ch = srv?.channels.find((c) => c.kind === 'voice');
+  const ch = srv?.channels.find((c) => c.kind === 'voice' && c.room === v.channel);
   const q = v.state === 'connecting' ? 'q-medium' : `q-${v.quality}`;
   return (
     <button className={'m-call-pill' + (shown ? '' : ' gone')} onClick={onExpand} title={t('Развернуть виджет звонка')} tabIndex={shown ? undefined : -1} aria-hidden={shown ? undefined : true}>

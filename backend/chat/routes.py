@@ -82,10 +82,12 @@ async def api_ws(websocket: WebSocket, room: str):
         return
 
     uid = row["id"]
+    history = get_history_v2(room, limit=101, user_id=uid)
     await websocket.send_json(
         {
             "type": "history",
-            "messages": get_history_v2(room, user_id=uid),
+            "messages": history[-100:],
+            "more": len(history) > 100,
             "pinned": get_pinned(room, uid),
             "reads": get_reads(room),
             "floor": join_floor(uid, room),
@@ -301,8 +303,8 @@ async def chat_history(room: str, request: Request, before: int, limit: int = 10
     if not ok:
         return JSONResponse({"error": "Нет доступа к этому чату"}, status_code=403)
     limit = max(1, min(limit, 200))
-    msgs = get_history_v2(room, limit=limit, user_id=row["id"], before=before)
-    return {"messages": msgs, "more": len(msgs) == limit}
+    msgs = get_history_v2(room, limit=limit + 1, user_id=row["id"], before=before)
+    return {"messages": msgs[-limit:], "more": len(msgs) > limit}
 
 
 CHAT_MEDIA_KINDS = {

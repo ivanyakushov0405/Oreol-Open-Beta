@@ -225,12 +225,15 @@ export function useVoice(user: string) {
     if (prev) {
       if (channelRef.current === channelRoom) return;
       roomRef.current = null;
-      await prev.disconnect();
     }
     setWhere(serverId, channelRoom);
     setError(null);
     setState('connecting');
     try {
+      if (prev) {
+        await prev.disconnect();
+        if (channelRef.current !== channelRoom) return;
+      }
       const res = await fetch('/api/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

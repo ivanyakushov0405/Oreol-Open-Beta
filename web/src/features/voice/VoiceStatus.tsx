@@ -77,7 +77,7 @@ export function VoiceStatus({ app, onOpen }: { app: AppState; onOpen: () => void
           {q && v.rtt != null && (v.quality === 'bad' || v.rtt >= HIGH_PING) && <b className={'vs-ping ' + pingClass(v.rtt, v.quality)}>{v.rtt}{t(' мс')}</b>}
         </span>
         <span className="sub">
-          {app.serverById(v.server)?.channels.find((c) => c.kind === 'voice')?.name ?? t('Голосовой')} / {app.serverById(v.server)?.name}
+          {app.serverById(v.server)?.channels.find((c) => c.kind === 'voice' && c.room === v.channel)?.name ?? t('Голосовой')} / {app.serverById(v.server)?.name}
         </span>
       </button>
       <button className="disconnect" title={t('Отключиться')} aria-label={t('Отключиться')} onClick={v.leave}>
