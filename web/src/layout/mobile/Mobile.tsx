@@ -16,7 +16,6 @@ import { ChannelList } from '../../features/servers/ChannelList';
 import { Rail } from '../../features/servers/Rail';
 import { LeaveServerButton, ServerSettingsBody } from '../../features/settings/ServerSettings';
 import { ServerPrivacyLock } from '../../features/servers/ServerCard';
-import { pressIcon } from '../../features/settings/SettingsScreen';
 import { springNavigate, springPointerDown } from '../../shared/ui/press';
 import { UserSettingsBody } from '../../features/settings/UserSettings';
 import { canOpenServerSection, isServerSection, isUserSection, SERVER_NAV, USER_NAV, serverSectionTitle, userSectionTitle, type ServerSection, type UserSection } from '../../features/settings/nav';
@@ -1026,7 +1025,6 @@ export function Mobile({ app, onCreateServer }: { app: AppState; onCreateServer:
                     data-ico={n.icon}
                     onPointerDown={(e) => springPointerDown(e, e.currentTarget, .68)}
                     onClick={(e) => {
-                      pressIcon(e.currentTarget);
                       springNavigate(e, () => setServerSection(n.id), .68);
                     }}
                   >
@@ -1048,7 +1046,6 @@ export function Mobile({ app, onCreateServer }: { app: AppState; onCreateServer:
                     data-ico={n.icon}
                     onPointerDown={(e) => springPointerDown(e, e.currentTarget, .68)}
                     onClick={(e) => {
-                      pressIcon(e.currentTarget);
                       springNavigate(e, () => setServerSection(n.id), .68);
                     }}
                   >

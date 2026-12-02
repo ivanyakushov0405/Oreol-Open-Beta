@@ -66,6 +66,7 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
     type S = { id: number; x: number; y: number; t: number; kind: 'back' | 'tab'; node: HTMLElement; active: boolean; dx: number; parts?: Parts; trail: [number, number][] };
     let s: S | null = null;
     let swallowClick = false;
+    let swipeFrame: number | null = null;
     /** Frost over the lower screen during a back swipe: right under the upper one, at its level, clearing as it moves. */
     let veil: HTMLElement | null = null;
     const veilOn = (node: HTMLElement) => {
@@ -126,6 +127,10 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
       el.querySelectorAll(':scope > .m-slide:not(.out)').length > 1 ? [] : [...el.querySelectorAll<HTMLElement>(UNDER_BOX)];
     /** Release everything the gesture held manually (if it broke off and neither up nor cancel ever came). */
     const resetAll = () => {
+      if (swipeFrame !== null) {
+        cancelAnimationFrame(swipeFrame);
+        swipeFrame = null;
+      }
       for (const n of el.querySelectorAll<HTMLElement>(':scope > .m-slide, :scope > .m-slide > .m-head, :scope > .m-under')) {
         n.style.removeProperty('transform');
         n.style.removeProperty('transition');
@@ -180,6 +185,38 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
       s = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, kind: 'tab', node: screen, active: false, dx: 0, trail: [] };
     };
 
+    const paintSwipe = (gesture: S) => {
+      const P = gesture.parts!;
+      const w = P.w;
+      const x = gesture.dx;
+      if (gesture.kind === 'back') {
+        // React mounts the tab underneath after onPeek; bind it once it exists.
+        if (!P.boxes.length) {
+          const mounted = boxesUnder();
+          if (mounted.length) {
+            P.boxes = mounted;
+            P.under = underEls();
+          }
+        }
+        gesture.node.style.transform = `translateX(${x}px)`;
+        if (P.head) P.head.style.transform = `translateX(${-x}px)`;
+        const p = Math.min(1, x / w);
+        fade(P.under, p);
+        veilSet(p, w);
+        // The lower screen follows the finger (as in iOS) instead of sitting shifted.
+        shift(P.boxes, `translateX(${(-22 * (1 - p)).toFixed(2)}%)`);
+        // Faded like any lower screen, or their sharp text shows through the clearing frost. Under the frost Safari's
+        // grey glass at opacity below 1 does not show.
+        fade(P.cards, p);
+        fade(P.body, p);
+      } else {
+        const k = o.current.canTab(x < 0 ? 1 : -1) ? 0.12 : 0.05;
+        gesture.node.style.transform = `translateX(${x * k}px)`;
+        // Fade the panels themselves: opacity on the whole screen would cut the glass off from its backdrop.
+        fade(P.panels, 1 - Math.min(0.35, (Math.abs(x) / w) * 0.5));
+      }
+    };
+
     const move = (e: PointerEvent) => {
       if (!s || e.pointerId !== s.id) return;
       if (!s.active && (document.documentElement.classList.contains('ch-grabbing') || el.querySelector('[data-rail-dragging]'))) {
@@ -229,40 +266,19 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
         }
       }
       e.preventDefault();
-      const P = s.parts!;
-      const w = P.w;
       let x = e.clientX - s.x;
       if (s.kind === 'back') x = Math.max(0, x);
       s.trail.push([x, e.timeStamp]);
       if (s.trail.length > 8) s.trail.shift();
       if (x === s.dx) return;
-      if (s.kind === 'back') {
-        // React mounts the tab underneath after onPeek; bind it once it exists.
-        if (!P.boxes.length) {
-          const mounted = boxesUnder();
-          if (mounted.length) {
-            P.boxes = mounted;
-            P.under = underEls();
-          }
-        }
-        s.node.style.transform = `translateX(${x}px)`;
-        if (P.head) P.head.style.transform = `translateX(${-x}px)`;
-        const p = Math.min(1, x / w);
-        fade(P.under, p);
-        veilSet(p, w);
-        // The lower screen follows the finger (as in iOS) instead of sitting shifted.
-        shift(P.boxes, `translateX(${(-22 * (1 - p)).toFixed(2)}%)`);
-        // Faded like any lower screen, or their sharp text shows through the clearing frost. Under the frost Safari's
-        // grey glass at opacity below 1 does not show.
-        fade(P.cards, p);
-        fade(P.body, p);
-      } else {
-        const k = o.current.canTab(x < 0 ? 1 : -1) ? 0.12 : 0.05;
-        s.node.style.transform = `translateX(${x * k}px)`;
-        // Fade the panels themselves: opacity on the whole screen would cut the glass off from its backdrop.
-        fade(P.panels, 1 - Math.min(0.35, (Math.abs(x) / w) * 0.5));
-      }
       s.dx = x;
+      if (swipeFrame === null) {
+        const gesture = s;
+        swipeFrame = requestAnimationFrame(() => {
+          swipeFrame = null;
+          if (s === gesture) paintSwipe(gesture);
+        });
+      }
     };
 
     const finish = (e: PointerEvent, cancelled: boolean) => {
@@ -270,6 +286,11 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
       const cur = s;
       s = null;
       if (!cur.active) return;
+      if (swipeFrame !== null) {
+        cancelAnimationFrame(swipeFrame);
+        swipeFrame = null;
+        paintSwipe(cur);
+      }
       const swallow = () => {
         swallowClick = true;
         window.setTimeout(() => (swallowClick = false), 0);
@@ -433,6 +454,7 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
     el.addEventListener('pointercancel', cancel);
     el.addEventListener('click', click, true);
     return () => {
+      if (swipeFrame !== null) cancelAnimationFrame(swipeFrame);
       el.removeEventListener('touchstart', tstart);
       el.removeEventListener('touchmove', tmove);
       window.removeEventListener('touchend', tend);

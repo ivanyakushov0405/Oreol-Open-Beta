@@ -3,8 +3,10 @@ import { createRoot } from 'react-dom/client';
 import './app/styles.css';
 import App from './app/App';
 import { initButtonGlow } from './shared/ui/buttonGlow';
+import { bindKeyboardViewport } from './shared/ui/keyboardViewport';
 
 initButtonGlow();
+bindKeyboardViewport();
 
 // The scrollbar shows only while scrolling and hides about 1 s after.
 // Phones have no custom scrollbar, so the class is left alone: every class change restyled the whole screen

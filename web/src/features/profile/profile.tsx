@@ -162,7 +162,7 @@ export function ProfileDetails({ app, name, onClose, sheetSince, nicknameEditor 
               window.dispatchEvent(new Event(EDIT_PROFILE_EVENT));
             }}
           >
-            {actionContent('pencil', t('Редактировать'), 20)}
+            {actionContent('pencil', t('Редактировать'))}
           </button>
         ) : (
           <>

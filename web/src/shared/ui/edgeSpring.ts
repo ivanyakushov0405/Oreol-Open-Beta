@@ -20,7 +20,7 @@ export function useEdgeSpring(ref: RefObject<HTMLElement | null>, onStart?: () =
       from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
     };
     const move = (e: TouchEvent) => {
-      if (!from) return;
+      if (!from || e.defaultPrevented) return;
       const t = e.touches[0];
       const dx = t.clientX - from.x;
       const dy = t.clientY - from.y;

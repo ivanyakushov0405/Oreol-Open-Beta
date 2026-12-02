@@ -172,7 +172,8 @@ export function ChannelList({
         );
       })}
       {canManageChannels && creating && (
-        <CreateChannelDialog server={app.server} kind={creating.kind} category={creating.category} onClose={() => setCreating(null)} onCreated={onOpen} />
+        <CreateChannelDialog server={app.server} kind={creating.kind} category={creating.category} onClose={() => setCreating(null)}
+          onCreated={(channel) => { if (channel.kind === 'text') onOpen(channel); }} />
       )}
     </>
   );

@@ -103,6 +103,7 @@ function useHoldDrag(items: Item[], onDrop: (next: Item[]) => void) {
     const id = e.pointerId;
     const x0 = e.clientX;
     const y0 = e.clientY;
+    const handle = e.currentTarget;
     let y = y0;
     let grabY = y0;
     let started = false;
@@ -165,7 +166,18 @@ function useHoldDrag(items: Item[], onDrop: (next: Item[]) => void) {
         if (carriedLine) carriedLine.style.transform = `translateY(${movingShift}px)`;
       }
     };
-    const stopScroll = (ev: TouchEvent) => ev.preventDefault();
+    const trackTouch = (ev: TouchEvent) => {
+      const touch = ev.touches[0];
+      if (ev.touches.length !== 1 || !(touch.target instanceof Node) || !handle.contains(touch.target)) {
+        finish(false);
+        return;
+      }
+      if (started) {
+        if (ev.cancelable) ev.preventDefault();
+      } else if (Math.hypot(touch.clientX - x0, touch.clientY - y0) > SLOP) {
+        finish(false);
+      }
+    };
     const start = () => {
       if (listRef.current?.closest('[data-swiping]')) return finish(false);
       started = true;
@@ -190,7 +202,6 @@ function useHoldDrag(items: Item[], onDrop: (next: Item[]) => void) {
       }
       document.documentElement.classList.add('ch-grabbing');
       setDragKey(keyOf(item));
-      document.addEventListener('touchmove', stopScroll, { passive: false });
       navigator.vibrate?.(8);
     };
     const timer = mouse ? 0 : window.setTimeout(start, HOLD_MS);
@@ -212,7 +223,7 @@ function useHoldDrag(items: Item[], onDrop: (next: Item[]) => void) {
       document.removeEventListener('pointermove', move);
       document.removeEventListener('pointerup', up);
       document.removeEventListener('pointercancel', cancel);
-      document.removeEventListener('touchmove', stopScroll);
+      document.removeEventListener('touchmove', trackTouch, true);
       // Drop the parting transition before the rows return, otherwise they would slide back under the new order.
       listRef.current?.classList.remove('is-dragging');
       carriedBackground?.remove();
@@ -234,6 +245,7 @@ function useHoldDrag(items: Item[], onDrop: (next: Item[]) => void) {
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', up);
     document.addEventListener('pointercancel', cancel);
+    if (!mouse) document.addEventListener('touchmove', trackTouch, { capture: true, passive: false });
     cleanup.current = () => finish(false);
   };
   return { listRef, linesRef, dragKey, onPointerDown };

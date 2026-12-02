@@ -133,6 +133,9 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+html[data-keyboard] #root {
+  position: fixed; inset: var(--keyboard-top) 0 auto; height: var(--keyboard-height);
+}
 body {
   font-family: 'Geologica', system-ui, sans-serif;
   font-size: 14px;
@@ -1524,11 +1527,12 @@ html[data-theme='light']:not([data-glass='on']) :is(.roles-panel, .perms-panel) 
 
 .level-meter { position: relative; height: 10px; margin-top: 14px; border-radius: 999px; background: var(--surface-selected); overflow: hidden; }
 .level-meter .lm-fill {
-  position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--text-muted);
-  transition: width .06s linear, background-color .15s ease;
+  position: absolute; inset: 0; border-radius: inherit; background: var(--text-muted);
+  transform: scaleX(var(--mic-level, 0)); transform-origin: left center;
+  transition: transform .06s linear, background-color .15s ease;
 }
-.level-meter .lm-fill.pass { background: var(--status-online); }
-.level-meter.idle .lm-fill { width: 0 !important; }
+.level-meter .lm-fill:is(.pass, [data-pass]) { background: var(--status-online); }
+.level-meter.idle .lm-fill { transform: scaleX(0); }
 .level-meter .lm-threshold { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--text-primary); border-radius: 2px; transition: left .1s ease; }
 
 .inline-toggle { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-secondary); flex: none; }
@@ -1974,6 +1978,24 @@ html[data-theme='light']:not([data-glass='on']) :is(.roles-panel, .perms-panel) 
 .dialog-form { display: grid; gap: 12px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
 .dialog-actions .btn { height: 40px; border-radius: 12px; padding: 0 16px; }
+html[data-keyboard] .dialog-backdrop {
+  inset: var(--keyboard-top) 0 auto;
+  height: var(--keyboard-height);
+  padding-block: 8px;
+}
+html[data-keyboard] .dialog-backdrop > .dialog {
+  max-height: 100%; min-height: 0; overflow-y: auto;
+}
+html[data-keyboard] .dialog .dialog-actions {
+  position: sticky; bottom: 0; z-index: 1;
+  flex-wrap: wrap; padding-block: 4px; background: var(--bg-elevated);
+}
+html[data-keyboard] .member-card.sheet {
+  bottom: max(0px, calc(100% - var(--keyboard-top) - var(--keyboard-height)));
+  height: min(calc(var(--keyboard-height) - 8px), 100%) !important;
+  max-height: var(--keyboard-height) !important;
+  transform: none !important;
+}
 @media (max-width: 768px), (pointer: coarse) and (max-height: 520px) {
   .acc-grid { grid-template-columns: 1fr; }
   .danger-card { flex-direction: column; align-items: stretch; }
@@ -2587,10 +2609,12 @@ html[data-theme='light']:not([data-glass='on']) :is(.roles-panel, .perms-panel) 
 .sidebar-head .srv-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-servers .sidebar-head .srv-name svg { flex: none; color: var(--text-secondary); }
 
-@property --vt-r { syntax: '<length>'; inherits: false; initial-value: 0px; }
 [data-vt]::view-transition-new(root) {
-  -webkit-mask-image: radial-gradient(circle at var(--vt-x) var(--vt-y), #000 calc(var(--vt-r) - var(--vt-f)), transparent var(--vt-r));
-  mask-image: radial-gradient(circle at var(--vt-x) var(--vt-y), #000 calc(var(--vt-r) - var(--vt-f)), transparent var(--vt-r));
+  animation: theme-reveal .55s cubic-bezier(.35, 0, .2, 1) both;
+}
+@keyframes theme-reveal {
+  from { clip-path: circle(0px at var(--vt-x) var(--vt-y)); }
+  to { clip-path: circle(var(--vt-end) at var(--vt-x) var(--vt-y)); }
 }
 
 .m-full-voice { transition: background-color .34s ease, backdrop-filter .34s ease, -webkit-backdrop-filter .34s ease; }
@@ -5529,7 +5553,6 @@ html.boot :is(.member-card.sheet.staged.entering, .member-sheet-backdrop.enterin
   margin-top: calc(-8px * (1 - var(--p))); opacity: var(--p);
   transition: height var(--sheet-motion), margin-top var(--sheet-motion), opacity var(--sheet-motion), visibility var(--sheet-motion);
 }
-.pm-sheet-body .pm-sheet-actions:has(.mc-btn:only-child) { height: calc(44px * var(--p)); }
 .member-card.staged:not(.open):not(.dragging) .pm-sheet-actions { visibility: hidden; }
 .member-card.sheet .mc-full .pm-sheet-body .pm-actions.pm-sheet-actions .mc-btn:not(#_) {
   height: 100%; padding-block: 0; overflow: hidden;
@@ -5540,7 +5563,6 @@ html.boot :is(.member-card.sheet.staged.entering, .member-sheet-backdrop.enterin
   display: flex; flex: none; flex-direction: column; align-items: center; gap: 6px; white-space: nowrap;
   scale: var(--p); transition: scale var(--sheet-motion);
 }
-.pm-sheet-actions .mc-btn:only-child .pm-sheet-action-content { flex-direction: row; }
 .member-card.sheet .mc-full .pm-sheet-body .pm-sheet-info {
   position: relative; padding: 0; overflow: hidden;
   height: calc(var(--compact-info-h, 90px) * (1 - var(--p)) + var(--full-info-h, 48px) * var(--p));
@@ -5765,11 +5787,11 @@ html[data-theme='light']:not([data-glass='on']) .member-card:not(#_) { border-co
 
 /* Action tiles (full profile under the status, chat info): an icon over a short label, equal widths. */
 .pm-actions:not(#_) { display: flex; justify-content: center; gap: 8px; width: 100%; flex-wrap: nowrap; }
-/* A lone action (your own «Редактировать») stays a regular icon-and-text button. */
-.pm-actions .mc-btn:not(:only-child):not(#_), .member-card.sheet .mc-full .pm-actions .mc-btn:not(:only-child):not(#_) {
+.pm-actions .mc-btn:not(#_), .member-card.sheet .mc-full .pm-actions .mc-btn:not(#_) {
   flex: 1 1 0; max-width: calc((100% - 16px) / 3); width: auto; height: 62px; padding: 10px 8px; flex-direction: column; gap: 6px;
   border-radius: 16px; font-size: 12px; line-height: 16px; font-weight: 500;
 }
+.pm-actions .mc-btn:only-child:not(#_) { max-width: min(100%, 144px); }
 html[data-theme] .ci-action:not(#_) {
   position: relative; height: 62px; padding: 10px 8px; gap: 6px; justify-content: center; border-radius: 16px;
   background: var(--ring-fill); color: var(--text-primary); line-height: 16px;
@@ -5797,7 +5819,7 @@ html[data-theme] .pm-close:has(+ .banner.has-img):not(#_)::after { background: l
 html[data-theme] .pm-close:focus-visible:not(#_)::after { background: var(--sel-ring); padding: 2px; }
 
 /* Tiles (icon over the label) carry a 24px icon. */
-:is(.pm-actions .mc-btn:not(:only-child), .ci-action) > svg:not(#_) { width: 24px; height: 24px; }
+:is(.pm-actions .mc-btn, .ci-action) > svg:not(#_) { width: 24px; height: 24px; }
 
 /* Back from a voice screen opened over settings (the widget): the screen below returns as after a swipe. A frost
    (the swipe veil's tint and blur) covers it and clears on the leaving screen's curve while its cards fade in. */
@@ -6066,7 +6088,6 @@ html .m-call-wrap.dragging .m-call-box > .m-call { transition: none; }
 .server-gradient-option input:is(:checked, :focus-visible) { box-shadow: 0 0 0 2px var(--sel-ring); }
 .server-privacy-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .server-invite-manager > .hint { margin: 0; }
-.server-invite-manager > .server-invite-meta + .hint { margin-top: -6px; }
 .server-invite-manager { container-type: inline-size; padding: clamp(16px, 2.5vw, 22px); }
 .server-invite-list, .server-invite-item, .server-invite-entry { display: grid; }
 .server-invite-item { grid-template-rows: 1fr; }
@@ -6081,11 +6102,14 @@ html .m-call-wrap.dragging .m-call-box > .m-call { transition: none; }
   animation: server-invite-countdown linear both;
 }
 @keyframes server-invite-countdown { to { transform: scaleX(0); } }
-.server-invite-actions, .server-invite-meta { display: flex; align-items: center; gap: 8px; }
-.server-invite-actions { flex-wrap: wrap; }
+.server-invite-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .server-invite-address { flex: 1 1 180px; min-width: 0; color: var(--accent-cyan-text); overflow-wrap: anywhere; user-select: text; }
-.server-invite-meta { justify-content: space-between; }
 .server-invite-count { font-size: clamp(14px, 2.4vw, 16px); }
+.server-invite-meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; }
+.server-invite-meta > .hint { grid-area: 2 / 1 / auto / -1; margin: 0; }
+.server-invite-meta > .btn { grid-area: 1 / 2; }
+.m-app .server-invite-meta { grid-template-columns: minmax(0, 1fr); }
+.m-app .server-invite-meta > .btn { grid-area: 3 / 1; margin-top: 6px; }
 @container (max-width: 390px) {
   .server-invite-count { font-size: 14px; }
   .server-invite-meta > .btn { padding-inline: 10px; }
@@ -6256,6 +6280,6 @@ html[data-theme='dark'][data-glass] .msg .server-invite-link .server-overview-ca
 .server-edit-form > .acc-actions-end { margin-bottom: 0; }
 
 /* Interactive media keeps the shape of its content. Joined controls share one outer pill. */
-:is(button, [role='button'], .btn):not(.server-icon, .rail-home, .ci-tile, .tile, .ch-add, .channel, .theme-card, .pm-server-go, .main-head-title, .settings-nav .nav-item, .m-settings-row > .m-item, .seg > button, .server-invite-button-group > .btn) {
+:is(button, [role='button'], .btn):not(.server-icon, .rail-home, .ci-tile, .ph-tile, .tile, .ch-add, .channel, .theme-card, .pm-server-go, .main-head-title, .settings-nav .nav-item, .m-settings-row > .m-item, .seg > button, .server-invite-button-group > .btn) {
   border-radius: 999px !important;
 }

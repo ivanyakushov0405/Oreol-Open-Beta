@@ -257,6 +257,7 @@ export function ServerInvites({ serverId }: { serverId: string }) {
       {data && !data.public && <>
         <div className="server-invite-meta">
           <strong className="server-invite-count">{t('Активные ссылки: {0} из 5', { 0: activeCount })}</strong>
+          <p className="hint">{t('По ссылке можно вступить на сервер в течение 7 дней.')}</p>
           <button className="btn btn-primary" disabled={data.invites.length >= 5} aria-disabled={!!busy || undefined} onClick={() => {
             if (busy) return;
             setError('');
@@ -264,7 +265,6 @@ export function ServerInvites({ serverId }: { serverId: string }) {
             setDialog({ kind: 'create' });
           }}><Icon name="plus" size={18} />{t('Создать ссылку')}</button>
         </div>
-        <p className="hint">{t('По ссылке можно вступить на сервер в течение 7 дней.')}</p>
         <div className="server-invite-list">
           {data.invites.map((invite) => {
             const link = invite.token ? new URL(`/invite/${invite.token}`, location.origin).href : null;

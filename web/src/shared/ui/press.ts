@@ -1,6 +1,7 @@
 const presses = new WeakMap<Element, Animation>();
 const pointerStarts = new WeakMap<Element, number>();
 const NAVIGATION_LEAD_MS = 180;
+const BACK_PRESS_LEAD_MS = 90;
 
 // Individual scale composes with the header's swipe and entrance transforms.
 export function springPress(el: Element, strength = 1) {
@@ -15,11 +16,11 @@ export function springPress(el: Element, strength = 1) {
   const press = el.animate(
     [
       { ...size(1), easing: 'cubic-bezier(.22, .65, .35, 1)' },
-      { ...size(1 - .07 * intensity), offset: .3, easing: 'ease-in-out' },
-      { ...size(1 + .03 * intensity), offset: .65, easing: 'ease-in-out' },
+      { ...size(1 - .07 * intensity), offset: back ? .18 : .3, easing: 'ease-in-out' },
+      { ...size(1 + .03 * intensity), offset: back ? .42 : .65, easing: 'ease-in-out' },
       size(1),
     ],
-    { duration: 340 },
+    { duration: back ? 200 : 340 },
   );
   presses.set(el, press);
 }
@@ -36,11 +37,12 @@ export function springNavigate(e: { currentTarget: Element; isTrusted: boolean; 
   const started = e.detail > 0 ? pointerStarts.get(el) : undefined;
   pointerStarts.delete(el);
   if (started === undefined) springPress(el, strength);
-  if (el.matches('.pill-btn.glass')) return navigate();
-  const wait = started === undefined ? NAVIGATION_LEAD_MS : NAVIGATION_LEAD_MS - (performance.now() - started);
+  if (el.matches('.m-item')) return navigate();
+  const lead = el.matches('.pill-btn.glass') ? BACK_PRESS_LEAD_MS : NAVIGATION_LEAD_MS;
+  const wait = started === undefined ? lead : lead - (performance.now() - started);
   if (wait <= 0) return navigate();
   const press = presses.get(el);
-  // Start the screen transition as the button returns toward its resting size.
+  // Give short presses time to show before the outgoing screen hides the button.
   window.setTimeout(() => {
     if (el.isConnected && presses.get(el) === press) navigate();
   }, wait);

@@ -21,6 +21,8 @@ const THEME_PREVIEW: Record<ThemePref, string> = {
   system: 'linear-gradient(135deg,#040a14,#0e2238 49.5%,#eef4fb 50.5%,#9fc2ff)',
 };
 
+let activeThemeTransition: ViewTransition | null = null;
+
 function switchTheme(app: AppState, pref: ThemePref, from: HTMLElement) {
   if (app.themePref === pref) return;
   const t = pref === 'system' ? systemTheme() : pref;
@@ -29,22 +31,15 @@ function switchTheme(app: AppState, pref: ThemePref, from: HTMLElement) {
     app.setTheme(pref);
     return;
   }
-  const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void> } };
-  // Firefox renders the reveal snapshots without backdrop-filter saturation, so everything dims during the animation
-  // and flashes at the end. There the theme changes through plain color transitions.
-  const ua = navigator.userAgent;
-  const webkit = /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg|OPR/i.test(ua);
-  // WebKit snapshots can also drop glass tint. Keep the real surfaces visible while their colors change.
-  if (!doc.startViewTransition || /firefox/i.test(ua) || (webkit && document.documentElement.dataset.glass === 'on')) {
+  if (!document.startViewTransition || /firefox/i.test(navigator.userAgent)) {
     app.setTheme(pref);
     return;
   }
-  const b = from.getBoundingClientRect();
-  const x = b.left + b.width / 2;
-  const y = b.top + b.height / 2;
-  const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  const bounds = from.getBoundingClientRect();
+  const x = bounds.left + bounds.width / 2;
+  const y = bounds.top + bounds.height / 2;
+  const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
   const root = document.documentElement;
-  root.dataset.vt = t;
   let applied = false;
   const apply = () => {
     if (applied) return;
@@ -52,31 +47,28 @@ function switchTheme(app: AppState, pref: ThemePref, from: HTMLElement) {
     flushSync(() => app.setTheme(pref));
     root.dataset.theme = t;
   };
-  const vt = doc.startViewTransition(apply) as { ready: Promise<void>; finished?: Promise<void>; skipTransition?: () => void };
-  // Fallback: if the browser never gives a frame for the transition (background tab), switch immediately.
-  window.setTimeout(() => {
-    if (applied) return;
-    vt.skipTransition?.();
-    apply();
-    delete root.dataset.vt;
-  }, 1200);
-  // Soft edge: a radial-gradient mask whose radius is animated (--vt-r is registered in CSS).
-  const feather = Math.max(140, r * 0.28);
+  activeThemeTransition?.skipTransition();
+  root.setAttribute('data-vt', t);
   root.style.setProperty('--vt-x', `${x}px`);
   root.style.setProperty('--vt-y', `${y}px`);
-  root.style.setProperty('--vt-f', `${feather}px`);
-  vt.ready.then(() => {
-    const a = root.animate({ '--vt-r': ['0px', `${r + feather}px`] } as PropertyIndexedKeyframes, {
-      duration: 900,
-      easing: 'cubic-bezier(.35, 0, .2, 1)',
-      fill: 'forwards',
-      pseudoElement: '::view-transition-new(root)',
-    });
-    vt.finished?.finally(() => {
-      a.cancel();
-      delete root.dataset.vt;
-    });
-  }, () => delete root.dataset.vt);
+  root.style.setProperty('--vt-end', `${Math.ceil(radius)}px`);
+  const transition = document.startViewTransition(apply);
+  activeThemeTransition = transition;
+  const fallback = window.setTimeout(() => {
+    if (activeThemeTransition === transition && !applied) {
+      transition.skipTransition();
+      apply();
+    }
+  }, 1200);
+  const cleanup = () => {
+    window.clearTimeout(fallback);
+    if (activeThemeTransition !== transition) return;
+    activeThemeTransition = null;
+    delete root.dataset.vt;
+    for (const key of ['--vt-x', '--vt-y', '--vt-end']) root.style.removeProperty(key);
+  };
+  void transition.ready.catch(() => undefined);
+  void transition.finished.then(cleanup, cleanup);
 }
 
 export function Soon({ title, text }: { title: string; text?: string }) {

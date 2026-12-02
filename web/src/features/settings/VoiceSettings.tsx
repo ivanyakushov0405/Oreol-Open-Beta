@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { canPickOutput, readLevel, SENS_MAX, SENS_MIN, setAudioPrefs, useAudioPrefs } from '../../shared/audio/audioPrefs';
+import { canPickOutput, SENS_MAX, SENS_MIN, setAudioPrefs, useAudioPrefs } from '../../shared/audio/audioPrefs';
 import { playSound } from '../../shared/audio/sounds';
 import { Icon } from '../../shared/icons';
 import { MIC_TEST_EVENT } from '../voice/useVoice';
@@ -84,14 +84,13 @@ function Slider({
   );
 }
 
-function LevelMeter({ level, threshold, active }: { level: number; threshold: number | null; active: boolean }) {
-  const toPct = (db: number) => Math.max(0, Math.min(100, ((db - METER_MIN) / -METER_MIN) * 100));
-  const pct = toPct(level);
-  const th = threshold === null ? null : toPct(threshold);
-  const pass = th === null || pct >= th;
+const meterProgress = (db: number) => Math.max(0, Math.min(1, (db - METER_MIN) / -METER_MIN));
+
+function LevelMeter({ fill, threshold, active }: { fill: React.RefObject<HTMLDivElement>; threshold: number | null; active: boolean }) {
+  const th = threshold === null ? null : meterProgress(threshold) * 100;
   return (
     <div className={'level-meter' + (active ? '' : ' idle')}>
-      <div className={'lm-fill' + (pass ? ' pass' : '')} style={{ width: `${pct}%` }} />
+      <div ref={fill} className={'lm-fill' + (th === null ? ' pass' : '')} />
       {th !== null && <div className="lm-threshold" style={{ left: `${th}%` }} />}
     </div>
   );
@@ -101,7 +100,8 @@ export function VoiceDevices() {
   const prefs = useAudioPrefs();
   const { devices, refresh } = useDevices();
   const [testing, setTesting] = useState(false);
-  const [level, setLevel] = useState(-100);
+  const testFill = useRef<HTMLDivElement>(null);
+  const thresholdFill = useRef<HTMLDivElement>(null);
   const [err, setErr] = useState<string | null>(null);
   const needLabels = devices.length > 0 && devices.every((d) => !d.label);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -134,7 +134,9 @@ export function VoiceDevices() {
 
   useEffect(() => {
     if (!testing) {
-      setLevel(-100);
+      testFill.current?.style.removeProperty('--mic-level');
+      thresholdFill.current?.style.removeProperty('--mic-level');
+      thresholdFill.current?.removeAttribute('data-pass');
       void acRef.current?.close().catch(() => undefined);
       acRef.current = null;
       return;
@@ -177,12 +179,21 @@ export function VoiceDevices() {
         // The sound goes through the analyser: Safari leaves a branch that leads nowhere unprocessed and the meter read silence.
         gain.connect(an);
         an.connect(dest);
-        const buf = new Float32Array(1024);
+        const buf = new Uint8Array(an.fftSize);
         let smooth = -100;
         const loop = () => {
-          const db = readLevel(an, buf);
+          an.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (const sample of buf) {
+            const amplitude = (sample - 128) / 128;
+            sum += amplitude * amplitude;
+          }
+          const db = Math.max(-100, 10 * Math.log10(sum / buf.length || 1e-10));
           smooth = db > smooth ? db : smooth * 0.85 + db * 0.15; // Fast attack, slow release.
-          setLevel(smooth);
+          const level = String(meterProgress(smooth));
+          testFill.current?.style.setProperty('--mic-level', level);
+          thresholdFill.current?.style.setProperty('--mic-level', level);
+          thresholdFill.current?.toggleAttribute('data-pass', smooth >= getPrefs().sensitivity);
           raf = requestAnimationFrame(loop);
         };
         loop();
@@ -293,7 +304,7 @@ export function VoiceDevices() {
             {testing ? t('Остановить') : t('Проверить')}
           </button>
         </div>
-        <LevelMeter level={level} threshold={null} active={testing} />
+        <LevelMeter fill={testFill} threshold={null} active={testing} />
         {err && <p className="hint danger-text" style={{ margin: '10px 0 0' }}>{err}</p>}
         <audio ref={audioRef} hidden />
       </div>
@@ -314,7 +325,7 @@ export function VoiceDevices() {
           </div>
         </div>
         <div className={'sens' + (prefs.autoSensitivity ? ' off' : '')}>
-          <LevelMeter level={level} threshold={prefs.sensitivity} active={testing} />
+          <LevelMeter fill={thresholdFill} threshold={prefs.sensitivity} active={testing} />
           <input
             type="range"
             className="range"
