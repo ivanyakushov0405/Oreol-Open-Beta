@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { AppState } from '../../app/useAppState';
 import { api, ApiError } from '../../shared/api';
 import { Icon } from '../../shared/icons';
@@ -139,6 +140,10 @@ function useHoldDrag(items: Item[], onDrop: (next: Item[]) => void) {
         return;
       }
       target = best.at;
+      if (item.type === 'ch') {
+        const nested = items.slice(0, target).some((entry) => entry.type === 'cat');
+        rows[index].dataset.dropIndent = nested ? 'nested' : 'flat';
+      }
       // The landing spot is shown by the other rows parting by the carried block's height, margin included.
       const count = end - index;
       const at = target > index ? target - count : target;
@@ -224,21 +229,37 @@ function useHoldDrag(items: Item[], onDrop: (next: Item[]) => void) {
       document.removeEventListener('pointerup', up);
       document.removeEventListener('pointercancel', cancel);
       document.removeEventListener('touchmove', trackTouch, true);
+      const commit = drop && started && target >= 0 && target !== index && target !== end;
+      const positions = commit ? rows.map((row) => row.getBoundingClientRect()) : [];
       // Drop the parting transition before the rows return, otherwise they would slide back under the new order.
       listRef.current?.classList.remove('is-dragging');
       carriedBackground?.remove();
       rows.forEach((r) => {
         r.style.transform = '';
+        delete r.dataset.dropIndent;
         r.classList.remove('ch-dragging', 'ch-dragging-group');
       });
       document.documentElement.classList.remove('ch-grabbing');
-      setDragKey(null);
       cleanup.current = () => {};
-      if (!drop || !started || target < 0 || target === index || target === end) return;
+      if (!commit) {
+        setDragKey(null);
+        return;
+      }
       const moving = items.slice(index, end);
       const rest = [...items.slice(0, index), ...items.slice(end)];
       const at = target > index ? target - (end - index) : target;
-      onDrop([...rest.slice(0, at), ...moving, ...rest.slice(at)]);
+      flushSync(() => {
+        setDragKey(null);
+        onDrop([...rest.slice(0, at), ...moving, ...rest.slice(at)]);
+      });
+      const settled = rows.map((row) => row.getBoundingClientRect());
+      rows.forEach((row, i) => {
+        if (!row.isConnected) return;
+        const x = positions[i].left - settled[i].left;
+        const y = positions[i].top - settled[i].top;
+        if (x || y) row.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }],
+          { duration: 160, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+      });
     };
     const up = (ev: PointerEvent) => ev.pointerId === id && finish(true);
     const cancel = (ev: PointerEvent) => ev.pointerId === id && finish(false);

@@ -3022,7 +3022,7 @@ body.m-chat-open[data-theme='light'] .backdrop .bd-ring.m { opacity: .7; }
 .m-call-back { align-self: center; }
 
 @property --call-h { syntax: '<length>'; inherits: true; initial-value: 0px; }
-.m-app.call-anim { transition: --call-h .5s cubic-bezier(.32, .72, 0, 1); }
+.m-app.call-anim { transition: --call-h .24s cubic-bezier(.32, .72, 0, 1); }
 .m-app.call-drag { transition: none; }
 .m-call-wrap { position: absolute; top: 0; left: 0; right: 0; height: auto; overflow: visible; transition: none; }
 .m-call-wrap.shut { pointer-events: none; }
@@ -4300,7 +4300,8 @@ html[data-theme='light'] .account-head .acc-head-list { border-top-color: #0a1a2
 .ch-group-inner::before { content: ''; position: absolute; left: 0; top: 2px; bottom: 4px; width: 1px; border-radius: 1px; background: var(--border-default); }
 .m-servers .sidebar .ch-group-inner { margin-left: 14px; padding-left: 10px; }
 /* Settings list: channels of a category are indented the same way, the line runs through the gaps between them. */
-.ch-set-list .ch-row.in-cat { position: relative; margin-left: 18px; }
+.ch-set-list .ch-row:is(.in-cat, [data-drop-indent='nested']) { position: relative; margin-inline-start: 18px; }
+.ch-set-list .ch-row[data-drop-indent='flat'] { margin-inline-start: 0; }
 .ch-category-lines { position: absolute; inset: 0; pointer-events: none; }
 .ch-category-lines > div { position: absolute; left: 8px; width: 1px; background: var(--border-default); }
 .ch-category-lines > .ch-carried-line { z-index: 6; }
@@ -5958,23 +5959,24 @@ html[data-theme] .ci-action.ci-action:not(#_)::after { inset: 0; }
 [data-theme='light'] .ctrl:not(.leave)[data-hover] { background: #0a1a2e0f; color: var(--text-primary); }
 .m-call-btn.big[data-hover] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text-primary) 60%, transparent); }
 
-/*
-  Call widget: Safari draws glass at opacity below 1 without its blur, so a widget fading in came out as a flat ghost
-  and its blur switched on with a jump at the end. The glass stays at full opacity and is revealed from the top by
-  clip-path (the 40px margin keeps the shadow); only its contents fade.
-*/
+/* Move the full-opacity glass as one layer, independently of the content fade. */
+.m-call-wrap .m-call-box { transition: transform .32s cubic-bezier(.32, .72, 0, 1); }
+@starting-style {
+  .m-call-wrap:not(.shut) .m-call-box { transform: translateY(calc(-100% - 32px)); }
+}
+.m-call-wrap.shut .m-call-box {
+  transform: translateY(calc(-100% - 32px));
+  transition-duration: .22s;
+}
 html .m-call-box > .m-call {
-  clip-path: inset(-40px round 30px);
-  transition: opacity .3s ease, clip-path .42s cubic-bezier(.32, .72, 0, 1);
-  animation: m-call-reveal .42s cubic-bezier(.32, .72, 0, 1);
+  opacity: 1;
+  transition: none;
+  animation: none;
 }
 html .m-call-wrap.shut .m-call-box > .m-call {
   opacity: 1; animation: none;
-  clip-path: inset(-40px -40px calc(100% + 40px) -40px round 30px);
-  transition-duration: .3s, .22s;
 }
-html .m-call-wrap.dragging .m-call-box > .m-call { transition: none; }
-@keyframes m-call-reveal { from { clip-path: inset(-40px -40px calc(100% + 40px) -40px round 30px); } }
+.m-call-wrap.dragging .m-call-box { transition: none; }
 .m-call > * { transition: opacity .25s ease .1s; }
 .m-call-wrap.shut .m-call > * { opacity: 0; transition-duration: .12s; transition-delay: 0s; }
 

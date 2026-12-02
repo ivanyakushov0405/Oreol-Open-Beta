@@ -235,8 +235,6 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
         // The keyboard goes down first, so the screen does not jump under the finger when it closes.
         const typing = document.activeElement as HTMLElement | null;
         if (typing?.matches('input, textarea, [contenteditable]')) typing.blur();
-        // Measure the gesture from here, so the first pixels do not jump.
-        s.x = e.clientX - Math.sign(dx);
         try {
           el.setPointerCapture(e.pointerId);
         } catch {
@@ -308,7 +306,7 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
         n.dataset.settled = '';
         delete el.dataset.swipe;
         delete n.dataset.swiping;
-        const go = !cancelled && (cur.dx > w * 0.35 || (Math.max(v, vEnd) > 0.45 && cur.dx > 40));
+        const go = !cancelled && (cur.dx > w * 0.28 || (Math.max(v, vEnd) > 0.38 && cur.dx > 24));
         if (go) {
           // Slides further from where it was released (see @keyframes m-slide-out) at the finger's speed, without
           // stopping first: linear, timed so the remaining distance takes as long as the finger would.
@@ -395,7 +393,7 @@ export function useStageSwipes(stage: RefObject<HTMLElement>, opts: Opts) {
       delete el.dataset.swipe;
       swallow();
       const dir: -1 | 1 = cur.dx < 0 ? 1 : -1;
-      const go = !cancelled && o.current.canTab(dir) && (Math.abs(cur.dx) > w * 0.25 || (Math.abs(v) > 0.45 && Math.abs(cur.dx) > 40));
+      const go = !cancelled && o.current.canTab(dir) && (Math.abs(cur.dx) > w * 0.25 || (Math.max(Math.abs(v), Math.abs(vEnd)) > 0.38 && Math.abs(cur.dx) > 24));
       if (go) {
         n.style.transition = n.style.transform = '';
         fade(n.querySelectorAll<HTMLElement>(PANELS), null);

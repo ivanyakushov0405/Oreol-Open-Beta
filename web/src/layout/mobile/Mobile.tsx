@@ -152,16 +152,7 @@ export function Mobile({ app, onCreateServer }: { app: AppState; onCreateServer:
     },
   });
   const [open, setOpen] = useState<Channel | null>(null);
-  const [lastChannelByServer, setLastChannelByServer] = useState<Record<string, string>>({});
-  const openChannelId = app.server.channels.find((channel) => channel.room === open?.room)?.id;
-  const lastChannelId = lastChannelByServer[app.server.id];
-  const activeChannelId = openChannelId ?? app.server.channels.find((channel) => channel.id === lastChannelId)?.id
-    ?? null;
-  useEffect(() => {
-    if (!openChannelId) return;
-    setLastChannelByServer((previous) => previous[app.server.id] === openChannelId
-      ? previous : { ...previous, [app.server.id]: openChannelId });
-  }, [app.server.id, openChannelId]);
+  const activeChannelId = app.server.channels.find((channel) => channel.room === open?.room)?.id ?? null;
   const [voiceChat, setVoiceChat] = useState(false);
   const [settings, setSettings] = useState<UserSection | null>(null);
   useEffect(() => {
@@ -1069,7 +1060,10 @@ export function Mobile({ app, onCreateServer }: { app: AppState; onCreateServer:
       {serverSection && (
         <div className={'m-settings' + belowVoice + slide('ssec')}>
           <Hold hold={holdUnder.current}>
-          <Head title={serverSectionTitle(serverSection)} swapKey={serverSection} fromTitle={t('Настройки сервера')} onBack={() => serverSection === 'overview-edit' ? setServerSection('overview') : close('ssec', () => setServerSection(null))} />
+          <Head title={serverSectionTitle(serverSection)} swapKey={serverSection} fromTitle={t('Настройки сервера')} onBack={() => {
+            if (serverSection === 'overview-edit' && !stageRef.current?.hasAttribute('data-swiped')) setServerSection('overview');
+            else close('ssec', () => setServerSection(null));
+          }} />
           <SpringScroll className="settings-body" style={{ overflowY: 'auto' }}>
             <ServerSettingsBody app={app} section={serverSection} onSection={setServerSection} />
           </SpringScroll>
